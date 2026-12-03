@@ -6,17 +6,18 @@ import { idleTimerRuns } from '../components/presenter/types.ts';
 // Metingen per klik: een laat event van een oude klik mag de meting van de nieuwe niet raken.
 
 describe('metingen per cyclus', () => {
-  it('meet vanaf de klik en sluit af als Nova hoorbaar is', () => {
+  it('meet vanaf de klik en sluit af bij het eerste transcriptstuk', () => {
     const t = new CycleTiming();
     t.start(1, 'core', 1000);
     t.event({ step: 'connect-start', at: 1010 });
     t.text(1, 1300, { cache: 'ready', generateMs: 2 });
+    t.event({ step: 'first-frame', at: 8900, detail: '720x1280' });
     t.event({ step: 'connected', at: 9000, detail: 'legacy' });
     t.event({ step: 'speak-sent', at: 9010, cycle: 1 });
-    t.event({ step: 'playing', at: 12000, cycle: 1 });
-    assert.equal(t.event({ step: 'audio', at: 12100, cycle: 1 }), 'done');
+    assert.equal(t.event({ step: 'transcript', at: 12000, cycle: 1, detail: '720x1280' }), 'done');
     const report = t.flush();
-    assert.deepEqual(report?.steps, { 'connect-start': 10, text: 300, connected: 8000, 'speak-sent': 8010, playing: 11000, audio: 11100 });
+    assert.deepEqual(report?.steps, { 'connect-start': 10, text: 300, 'first-frame': 7900, connected: 8000, 'speak-sent': 8010, transcript: 11000 });
+    assert.equal(report?.video, '720x1280');
     assert.equal(report?.stream, 'legacy');
     assert.equal(report?.server?.cache, 'ready');
     assert.equal(report?.replaced, false);
@@ -29,12 +30,12 @@ describe('metingen per cyclus', () => {
     const replaced = t.start(2, 'question', 5000);
     assert.equal(replaced?.cycle, 1);
     assert.equal(replaced?.replaced, true);
-    t.event({ step: 'playing', at: 6000, cycle: 1 }); // het oude fragment, te laat
+    t.event({ step: 'speak-sent', at: 6000, cycle: 1 }); // het oude fragment, te laat
     t.text(1, 6100, { cache: 'miss' });
-    assert.equal(t.event({ step: 'audio', at: 6200, cycle: 1 }), null);
-    t.event({ step: 'playing', at: 8000, cycle: 2 });
+    assert.equal(t.event({ step: 'transcript', at: 6200, cycle: 1 }), null);
+    assert.equal(t.event({ step: 'transcript', at: 8000, cycle: 2 }), 'done');
     const report = t.flush(false, 2);
-    assert.deepEqual(report?.steps, { playing: 3000 });
+    assert.deepEqual(report?.steps, { transcript: 3000 });
     assert.equal(report?.server, undefined);
   });
 

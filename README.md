@@ -24,6 +24,16 @@ Standaard draait de **ontwikkelmodus** (`AVATAR_MODE=simulated`): Anam wordt nie
 
 Het beeld en de wachtvideo vóór Start staan in `public/anam/`: gewone bestanden van dezelfde avatar, zodat het beeld bij Start niet verspringt. Een andere avatar: vervang die twee bestanden (of zet `ANAM_POSTER_URL` en `ANAM_IDLE_VIDEO_URL`). Alle variabelen staan met uitleg in [.env.example](.env.example).
 
+### Achtergrond bij de NOS (optioneel)
+
+Vraagt iemand iets als "Hoe is die oorlog begonnen?" en staat het antwoord niet in het bericht, dan zoekt Nova eerdere artikelen op nos.nl op ([lib/background.ts](lib/background.ts)): Tavily Search (alleen `nos.nl`, `search_depth: fast`, 3 resultaten), daarna de tekst van hooguit twee artikelen met Tavily Extract. Nova antwoordt uit fragmenten van die artikelen en toont ze met link en datum onder het antwoord en in het Bron-paneel. Er komt geen extra taalmodelaanroep bij: de beslissing die er per vraag al was, kiest ook "achtergrond" en maakt de zoekvraag.
+
+1. Maak een sleutel op app.tavily.com (begint met `tvly-`).
+2. Zet `TAVILY_API_KEY` in `.env.local`. Op Vercel: Project → Settings → Environment Variables (Production en Preview), daarna opnieuw deployen.
+3. Live controleren (kost een paar credits): `node --env-file=.env.local scripts/background-live.ts "begin oorlog Rusland Oekraïne"`.
+
+Zonder sleutel werkt Nova zoals voorheen. Opgehaalde bronnen blijven alleen in het lopende gesprek (ondertekend door de server, geen database); na een refresh zoekt Nova opnieuw. Plan voor opslag later: [reports/databaseplan-achtergrond.md](reports/databaseplan-achtergrond.md).
+
 ### Tests
 
 ```bash
@@ -37,11 +47,15 @@ npm run typecheck
 data/test-articles.json        vaste testselectie: 3 NOS-berichten, brontekst + hulpnotities
 lib/articles.ts                berichten per modus (test of live), artikelversie (hash)
 lib/news.ts, lib/feeds.ts      NOS Binnenland en Politiek (plus Buitenland voor vragen) voor NEWS_MODE=live (1 min cache)
+lib/newscache.ts               nieuwslijst meteen teruggeven, verversen op de achtergrond (max 30 min oud)
 lib/prompt.ts                  systeemprompt, PROMPT_VERSION, opdracht per knop
 lib/ai.ts                      generateExplanation(): Groq, Mistral of Gemini, of de terugval
 lib/groq.ts, lib/mistral.ts    taalmodellen via de chat-API in OpenAI-vorm (lib/openai-chat.ts)
 lib/gemini.ts                  Gemini (REST, modellenlijst), als reserve
 lib/corecache.ts               basisuitleg vooraf klaarzetten, met lage voorrang
+lib/modelqueue.ts              wachtrij voor het taalmodel: gebruikers voor voorbereiding (per serverproces)
+lib/cooldown.ts, lib/budget.ts model in de wacht na een 429/503; één deadline per vraag
+scripts/latency-sim.ts         vergelijking van de planning met nepvertragingen (geen echte aanroepen)
 lib/fallback.ts                regelgebaseerde terugval: alleen zinnen uit de bron
 lib/spoken.ts                  gesproken tekst schoonmaken, zinnen splitsen
 lib/validate.ts                validatie van /api/explain
@@ -49,7 +63,7 @@ lib/testlog.ts                 logs/answers.jsonl (metadata, geen gespreksinhoud
 app/api/news                   berichten (zonder brontekst), modi, beeld vóór Start
 app/api/explain                uitleg bij één bericht en één knop
 app/api/anam/session           kortlevend Anam-token, pas na Start
-app/api/timing                 metingen per klik in de serverlog (alleen ontwikkelserver)
+app/api/timing                 metingen per klik: serverlog en logs/timing.jsonl (lib/timinglog.ts; productie standaard uit)
 app/page.tsx                   state, bediening, panelen, ontwikkelpaneel
 components/presenter/          gesimuleerde en Anam-presentator achter één interface
 public/anam/                   beeld en wachtvideo van de avatar
@@ -90,9 +104,16 @@ Gecontroleerd in oktober 2026, in anam.ai/docs en in de typen van `@anam-ai/js-s
 - **Pauze.** Echt: `interruptPersona()` stopt meteen, en **Verder** spreekt de rest uit vanaf de zin waar Nova was.
 - **Ondertiteling.** De zin in beeld volgt wat Anam al heeft uitgesproken (het transcript van de persona). In de live proef liep dat goed gelijk met de stem.
 - **Vraag inspreken.** De SDK krijgt een eigen, stille geluidsstroom en vraagt dan zelf nooit om de microfoon. Pas als de gebruiker op **Spreek je vraag in** tikt, vraagt de browser toestemming en sluiten we de microfoon op die stroom aan, tot Anam het einde van de vraag meldt (of na 20 seconden, of bij nog een tik). Daarna gaat de microfoon helemaal uit. Anam maakt van de stem tekst; die tekst gaat als gewone vraag naar onze server. Wij bewaren de stem en de vraag niet.
-- **Beeld vóór Start.** Het stilstaande beeld en de wachtvideo van dezelfde avatar, met dezelfde uitsnede als de stream. Bij het eerste echte beeld van Anam vloeit de wachtvideo in 0,45 s over in het live beeld, zonder harde wissel. Een klein verschil blijft: de wachtvideo is een scherp bestand, het live beeld een gecomprimeerde WebRTC-stream (Anam heeft geen instelling voor kwaliteit of resolutie). De log toont de resolutie van de stream (`[timing] … beeld … (BxH)`). Onder 60rem heeft het beeldvak een vaste maat (`app/stage-stable.css`), zodat Nova niet krimpt of verschuift als na Start tekst verschijnt.
+- **Beeld vóór Start.** Het stilstaande beeld en de wachtvideo van dezelfde avatar, met dezelfde uitsnede als de stream. Bij het eerste echte beeld van Anam vloeit de wachtvideo in 0,45 s over in het live beeld, zonder harde wissel. Een klein verschil blijft: de wachtvideo is een scherp bestand, het live beeld een gecomprimeerde WebRTC-stream (Anam heeft geen instelling voor kwaliteit of resolutie). De log toont de resolutie van de stream (`[timing r1] … eerste transcript … (BxH)`). Onder 60rem heeft het beeldvak een vaste maat (`app/stage-stable.css`), zodat Nova niet krimpt of verschuift als na Start tekst verschijnt.
 - **Opruimen.** De verbinding sluit bij het verlaten van de pagina, bij een verborgen tabblad en na 2 minuten stilstand. Die timer loopt alleen als Nova klaar of gepauzeerd is, nooit tijdens genereren, verbinden, spreken of luisteren. Een sessie duurt hooguit 15 minuten. Een verbinding die nog wordt opgebouwd als er wordt afgesloten, gaat meteen dicht zodra hij klaar is.
-- **Metingen (ontwikkelserver).** Per klik één regel `[timing]` in de serverlog: cachestatus (`ready`, `pending` of `miss`), duur en afloop van elke modelpoging, tekst binnen, verbinden, versturen, eerste beeld, en waarom een verbinding dicht ging. Alleen getallen, geen tekst.
+- **Metingen.** Per klik één regel `[timing r1]` in de serverlog en in `logs/timing.jsonl`, met het cyclusnummer van de pagina en de `requestId` van het antwoord. In de regel staan:
+  - de cachestatus (`ready`, `pending` of `miss`) en elke modelpoging;
+  - tekst binnen;
+  - bij een nieuwe verbinding: de tokenaanvraag (begin en einde), de sessiestart van de SDK, `SESSION_READY`, `CONNECTION_ESTABLISHED` (WebRTC) en `VIDEO_PLAY_STARTED` (eerste beeld);
+  - tekst verstuurd en het eerste transcriptstuk;
+  - waarom een verbinding dicht ging.
+
+  Elke stap staat er, met `null` als die ontbrak. Het eerste transcriptstuk is het begin van spreken volgens Anam, geen gemeten geluid; `audio` is apart en wordt nu niet gemeten. Alleen gevalideerde getallen en codes (`lib/timinglog.ts`), nooit tekst. In productie staat opslaan uit; aan met `NOVA_TIMING_LOG=aan`.
 
 ### Kosten
 
@@ -130,3 +151,13 @@ Doelgroep: we houden **18–24 jaar** aan, zoals in ons doelgroeponderzoek. Het 
 - **Rate limit en voorbereide basisuitleg** staan in het geheugen van één serverproces: genoeg voor een lokaal prototype, niet voor productie.
 - **Brontekst in de repository.** `data/test-articles.json` bevat de feedtekst van drie NOS-berichten. Is de repository openbaar, overweeg dan dat bestand lokaal te houden.
 - **Bekende kwetsbaarheden in Next.js 15.5.25** (`npm audit`) bestonden al. We houden de frameworkversie bewust gelijk; los dit op met de kleinste veilige stap (`npm audit fix` zonder `--force`).
+
+### Automatische review na Claude Code
+
+De projecthook in `.claude/settings.json` start na een afgeronde Claude Code-beurt een Codex-review op de achtergrond. Heropen na het toevoegen van de hook de Claude Code-sessie in VS Code en accepteer een eventuele hookcontrole van Claude Code. Er is geen commit of push nodig. De hook reageert op een afgeronde beurt, niet op iedere bestandswijziging.
+
+Het script `scripts/claude-review.py` maakt een tijdelijke bronkopie zonder verborgen bestanden, `.env.local` en logs. Het draait tests en typecheck op die kopie met Node 26.4.0, en start daarna Codex CLI in alleen-lezenmodus. Het gebruikt de bestaande Codex-aanmelding, geen Nova-API-sleutels. Codex-reviews verbruiken wel het beschikbare Codex-quotum. De reviewopdracht verbiedt het uitvoeren van scripts en externe aanroepen door de reviewer. `node_modules` wordt voor de voorafgaande checks gedeeld; de modelreview is geen extra OS-isolatie van leesrechten op de computer.
+
+Het eindrapport staat in `.codex-review/latest.txt` (gitignored). Gelijke bronmomentopnames worden overgeslagen en gelijktijdige reviews worden voorkomen. Wijzigt Claude de code tijdens een review, dan beoordeelt het rapport de eerdere momentopname; de volgende afgeronde beurt kan de nieuwe versie beoordelen. De Codex-reviewer wijzigt geen applicatiecode. De hook wekt Claude niet en start geen automatische herstel- of herreviewronde. Per afgeronde beurt wordt hooguit één gewijzigde bronmomentopname beoordeeld. Het rapport en een eventuele vervolgopdracht staan in `.codex-review/latest.txt` en `.codex-review/claude-next.txt`; herstelwerk begint alleen op verzoek van de gebruiker. Bij een handmatige review buiten Claude wordt alleen de vervolgopdracht klaargezet; die kan de bestaande VS Code-chat niet zelfstandig injecteren. Heropen na wijziging van de hook je Claude Code-sessie.
+
+Via **Terminal → Run Task → Nova: Codex-review** kun je de controle ook handmatig starten. De taak **Nova: reviewkoppeling testen zonder Codex** voert alleen de lokale checks uit. Testen van de koppeling zelf: `python3 tests/claude-review.test.py`. Een fout of timeout is geen geslaagde review; de laatste succesvolle review kan dan nog een oudere versie betreffen. Technische foutstatus staat in `.codex-review/status.txt`.

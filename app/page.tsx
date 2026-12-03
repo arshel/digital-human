@@ -1,4 +1,5 @@
 "use client";
+import { SpeechSpeed } from "@/components/SpeechSpeed";
 
 import "./stage-stable.css";
 
@@ -39,6 +40,8 @@ import {
   NewsIcon,
 } from "@/components/icons";
 import { splitSentences } from "@/lib/spoken";
+import { readExplain } from "@/lib/explain-stream";
+import type { BackgroundSource, SourceMeta } from "@/lib/background";
 import type { ArticleMeta } from "@/lib/articles";
 import { linkWords, spokenExplanation, type HardWord, type Segment } from "@/lib/words";
 import type { Action, Previous } from "@/lib/prompt";
@@ -52,6 +55,9 @@ type Config = {
   avatarMode: "simulated" | "anam";
   devTools: boolean;
   promptVersion: string;
+  aiProvider: string;
+  // Achtergrond opzoeken bij de NOS staat aan (TAVILY_API_KEY, lib/background.ts).
+  backgroundSearch: boolean;
   poster: string | null;
   idleVideo: string | null;
   // Nova vrijstaand voor de nieuwsafbeelding (lib/greenscreen.ts). null: de gewone weergave.
@@ -70,6 +76,8 @@ type Fragment = {
   requestId: string;
   // Moeilijke woorden om aan te tikken (zie lib/words.ts).
   words: HardWord[];
+  // Achtergrond van de NOS die dit antwoord gebruikte (lib/background.ts). Meestal leeg.
+  cited: SourceMeta[];
 };
 
 // Van wachtbeeld naar live beeld: kort overvloeien in plaats van een harde wissel.
@@ -137,6 +145,11 @@ export default function Page() {
   const [started, setStarted] = useState(false);
   const [fragment, setFragment] = useState<Fragment | null>(null);
   const [history, setHistory] = useState<Previous[]>([]);
+  // Achtergrond die in dit gesprek is opgezocht, ondertekend door de server. Gaat net als `history`
+  // mee met de volgende vraag; weg bij een ander bericht of een refresh (lib/background.ts).
+  const [background, setBackground] = useState<BackgroundSource[]>([]);
+  // De server meldt dat Nova achtergrond zoekt.
+  const [searching, setSearching] = useState(false);
   const [conversation, setConversation] = useState<Turn[]>([]);
   const turnId = useRef(0);
   const addTurn = useCallback((turn: Omit<Turn, "id">) => {
@@ -148,6 +161,7 @@ export default function Page() {
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [draft, setDraft] = useState("");
   const [transcript, setTranscript] = useState(false);
+  const [speechSpeed, setSpeechSpeed] = useState(1);
   const [largeText, setLargeText] = useState(false);
   const [simulate, setSimulateState] = useState<Simulate>("");
   // Ook als ref: een "Probeer opnieuw" na een gesimuleerde fout moet een gewone aanvraag zijn.
@@ -183,9 +197,6 @@ export default function Page() {
     (event: TimingEvent) => {
       const timing = cycleTiming.current;
       if (timing.event(event) === "done") sendTiming(timing.flush());
-      // Zonder geluidsmeting komt er geen 'audio': dan kort na het eerste beeld afsluiten.
-      else if (event.step === "playing")
-        setTimeout(() => sendTiming(timing.flush(false, event.cycle)), 1500);
     },
     [sendTiming],
   );
@@ -254,7 +265,8 @@ export default function Page() {
 
   const loadConfig = useCallback(() => {
     setLoadFailed(false);
-    fetch("/api/news")
+    // Vóór Start: de server zet de basisuitleg van het eerste bericht alvast klaar.
+    fetch("/api/news?voorbereiden=1")
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then(setConfig)
       .catch(() => setLoadFailed(true));
@@ -265,7 +277,9 @@ export default function Page() {
   // opening. Mislukt het of komt er niets, dan blijft de oude lijst.
   const refreshArticles = useCallback(async (): Promise<ArticleMeta[] | null> => {
     const mine = ++refreshSeq.current;
-    const data = await fetch("/api/news")
+    // Alleen vóór Start en zonder gekozen bericht is de basisuitleg van het eerste bericht nodig.
+    const prepare = !shown.current.started && !shown.current.chosen;
+    const data = await fetch(prepare ? "/api/news?voorbereiden=1" : "/api/news")
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     if (mine !== refreshSeq.current) return shown.current.articles;
@@ -335,6 +349,7 @@ export default function Page() {
     action: Action,
     question?: string,
     previous = history,
+    sources = background,
   ) {
     // Al een aanvraag onderweg? Dan niets: snel dubbelklikken mag geen tweede betaalde vraag geven.
     if (inflight.current) return;
@@ -370,15 +385,19 @@ export default function Page() {
           action,
           question,
           previous,
+          sources,
         }),
       });
-      const data = await res.json().catch(() => null);
+      const data = (await readExplain(res, (status) => {
+        if (status === "zoeken" && mine === seq.current) setSearching(true);
+      })) as (Omit<Fragment, "action" | "sentences"> & { error?: string; switchedFrom?: string | null; overview?: boolean; sources?: BackgroundSource[]; timing?: object }) | null;
       if (mine !== seq.current) return;
-      if (!res.ok || !data) {
+      setSearching(false);
+      if (!res.ok || !data || data.error) {
         setProblem({
           message:
             data?.error ?? "Nova kan nu geen antwoord geven. Probeer opnieuw.",
-          retry: () => explain(target, action, question, previous),
+          retry: () => explain(target, action, question, previous, sources),
         });
         return;
       }
@@ -408,16 +427,23 @@ export default function Page() {
 
       const next: Fragment = {
         ...data,
+        cited: data.cited ?? [],
         action,
         sentences: splitSentences(data.spoken),
       };
       setHistory([...context, { action, spoken: data.spoken }].slice(-6));
+      // De server bepaalt welke achtergrond er na dit antwoord in het gesprek is (leeg na een wissel).
+      setBackground(data.sources ?? []);
       addTurn({
         who: "nova",
         text: data.spoken,
         articleId: data.articleId,
         title: shown.current.articles.find((a) => a.id === data.articleId)?.shortTitle ?? target.shortTitle,
-        label: data.overview ? "Overzicht van het nieuws" : TURN_LABELS[action],
+        label: data.overview
+          ? "Overzicht van het nieuws"
+          : next.cited.length
+            ? "Met achtergrond van de NOS"
+            : TURN_LABELS[action],
       });
       cycleTiming.current.text(mine, performance.now(), { requestId: data.requestId, ...data.timing });
       if (inflight.current === controller) inflight.current = null;
@@ -438,11 +464,14 @@ export default function Page() {
       console.error("[explain]", err);
       setProblem({
         message: "Verbinding verbroken. Probeer opnieuw.",
-        retry: () => explain(target, action, question, previous),
+        retry: () => explain(target, action, question, previous, sources),
       });
     } finally {
       if (inflight.current === controller) inflight.current = null;
-      if (mine === seq.current) setPreparing(null);
+      if (mine === seq.current) {
+        setPreparing(null);
+        setSearching(false);
+      }
     }
   }
 
@@ -484,7 +513,7 @@ export default function Page() {
   function start() {
     if (started || !article) return;
     setStarted(true);
-    explain(article, "core", undefined, []);
+    explain(article, "core", undefined, [], []);
   }
 
   // Volgend bericht: oude uitleg stopt, een laat antwoord wordt genegeerd en de context van het
@@ -506,9 +535,11 @@ export default function Page() {
     setFragment(null);
     setTranscript(false);
     setHistory([]);
+    setBackground([]);
+    setSearching(false);
     setProblem(null);
     setPanel(null);
-    if (started) explain(articles[nextIndex], "core", undefined, []);
+    if (started) explain(articles[nextIndex], "core", undefined, [], []);
   }
 
   function action(a: Action) {
@@ -551,7 +582,7 @@ export default function Page() {
     setPanel(null);
     setDraft("");
     addTurn({ who: "jij", text: question, articleId: article.id, title: article.shortTitle });
-    explain(article, "question", question, started ? history : []);
+    explain(article, "question", question, started ? history : [], started ? background : []);
   }
   askRef.current = ask;
 
@@ -587,7 +618,10 @@ export default function Page() {
   else if (!started) status = { text: "Klaar om te starten" };
   else if (problem) status = { text: problem.message, tone: "problem" };
   else if (preparing)
-    status = { text: `Even laden. ${PREPARING[preparing]}`, tone: "busy" };
+    status = {
+      text: `Even laden. ${searching ? "Ik zoek de achtergrond erbij." : PREPARING[preparing]}`,
+      tone: "busy",
+    };
   else if (presenter.state === "connecting")
     status = { text: "Verbinding maken. Even laden.", tone: "busy" };
   else if (presenter.state === "loading")
@@ -610,6 +644,10 @@ export default function Page() {
     };
   else status = { text: "Uitgekeken · ontdek meer over dit bericht" };
 
+  // Vertelt Nova uit een opgezocht NOS-artikel, dan de foto van dat artikel in beeld; daarna weer
+  // die van het bericht (lib/background.ts).
+  const backgroundPhoto = fragment?.cited.find((s) => s.image)?.image ?? null;
+  const stageImage = backgroundPhoto ?? article?.image ?? null;
   const published = article && nlDate(article.published);
   const updated = article && nlDate(article.updated);
   const showVideo = realAvatar;
@@ -672,8 +710,8 @@ export default function Page() {
           <div className={`frame${keyed ? " is-keyed" : ""}`} style={keyed ? layoutStyle : undefined}>
             {keyed && greenscreen ? (
               <NewsBackdrop
-                image={article?.image ?? null}
-                publisher={article?.publisher ?? null}
+                image={stageImage}
+                publisher={backgroundPhoto ? "NOS" : (article?.publisher ?? null)}
                 focus={greenscreen.backgroundFocus}
               />
             ) : (
@@ -787,10 +825,10 @@ export default function Page() {
             )}
             {/* De afbeelding van het bericht schuin boven Nova's schouder, zoals bij het journaal.
                 Een nieuw bericht (key) laat de afbeelding opnieuw invloeien. */}
-            {!keyed && article?.image && (
-              <figure key={article.id} className="frame-ots" aria-hidden="true">
-                <img src={article.image} alt="" referrerPolicy="no-referrer" />
-                <figcaption>{article.publisher}</figcaption>
+            {!keyed && article && stageImage && (
+              <figure key={stageImage} className="frame-ots" aria-hidden="true">
+                <img src={stageImage} alt="" referrerPolicy="no-referrer" />
+                <figcaption>{backgroundPhoto ? "NOS" : article.publisher}</figcaption>
               </figure>
             )}
           </div>
@@ -846,6 +884,13 @@ export default function Page() {
                 </>
               )}
             </div>
+            <SpeechSpeed
+              value={speechSpeed}
+              onCommit={async (value) => {
+                await presenter.setSpeechSpeed(value);
+                setSpeechSpeed(value);
+              }}
+            />
             <p
               className={`status${status.tone ? ` status-${status.tone}` : ""}`}
               role="status"
@@ -975,6 +1020,7 @@ export default function Page() {
                     Gesprek ({conversation.filter((t) => t.who === "jij").length || conversation.length})
                   </button>
                 )}
+                {fragment.cited.length > 0 && <BackgroundList sources={fragment.cited} title="Achtergrond van de NOS" />}
                 {fragment.mode === "fallback" && (
                   <p className="captions-note">
                     De AI werkt nu niet. Je hoort zinnen uit het bericht zelf.
@@ -1240,7 +1286,9 @@ export default function Page() {
           )}
           <p>
             Typ geen persoonlijke gegevens. Je vraag gaat naar een AI-taalmodel
-            (via Groq) en wordt niet bewaard.
+            (via {config?.aiProvider ?? "een AI-aanbieder"}) en wordt niet bewaard.
+            {config?.backgroundSearch &&
+              " Vraag je naar achtergrond, dan zoekt Nova met een korte zoekopdracht bij Tavily, alleen op nos.nl."}
           </p>
           <button
             type="submit"
@@ -1280,7 +1328,14 @@ export default function Page() {
               <ExternalIcon />
               <span className="sr-only"> (opent in een nieuw tabblad)</span>
             </a>
-            <p>Nova vertelt alleen wat in dit bericht staat.</p>
+            {background.length > 0 ? (
+              <>
+                <p>Nova vertelt wat in dit bericht staat, en wat in deze eerdere artikelen van de NOS staat:</p>
+                <BackgroundList sources={background} />
+              </>
+            ) : (
+              <p>Nova vertelt alleen wat in dit bericht staat.</p>
+            )}
             <p>Nova is geen dienst van de {article.publisher}.</p>
           </div>
         )}
@@ -1293,7 +1348,7 @@ export default function Page() {
             <p>
               <strong>Nova is een AI-presentator. Nova is geen mens.</strong>
             </p>
-            <p>De tekst maakt een computer met AI (Qwen, via Groq).</p>
+            <p>De tekst maakt een computer met AI (via {config?.aiProvider ?? "een AI-aanbieder"}).</p>
             <p>Het beeld en de stem maakt Anam, ook met AI.</p>
             <p>
               Stel je een vraag met je stem, dan maakt Anam daar tekst van. Je
@@ -1364,6 +1419,35 @@ export default function Page() {
 
 // Alleen voor ontwikkelaars: foutsimulatie, versies van het laatste antwoord en het verbruik.
 // Het gesprek: per bericht een kopje, dan de vragen en antwoorden. Bij openen naar het laatste.
+// Opgezochte NOS-artikelen: klikbaar, met de datums die bekend zijn. Een onbekende datum heet ook zo.
+function BackgroundList({ sources, title }: { sources: SourceMeta[]; title?: string }) {
+  return (
+    <div className="background-sources">
+      {title && <p className="reading-label">{title}</p>}
+      <ul>
+        {sources.map((s) => {
+          const published = nlDate(s.published);
+          const updated = nlDate(s.updated);
+          return (
+            <li key={s.url}>
+              {s.image && <img className="background-thumb" src={s.image} alt="" loading="lazy" referrerPolicy="no-referrer" />}
+              <a className="link" href={s.url} target="_blank" rel="noreferrer">
+                {s.title}
+                <ExternalIcon />
+                <span className="sr-only"> (opent in een nieuw tabblad)</span>
+              </a>
+              <span className="background-meta">
+                NOS · {published ? `gepubliceerd ${published}` : "publicatiedatum onbekend"}
+                {updated && ` · bijgewerkt ${updated}`} · opgehaald {nlDate(s.fetched)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function Conversation({ turns }: { turns: Turn[] }) {
   const end = useRef<HTMLDivElement>(null);
   // Met accolades: nieuwere Chrome-versies geven bij scrollIntoView een Promise terug, en een effect

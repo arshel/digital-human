@@ -1,5 +1,6 @@
 import demoArticles from '@/data/articles.json';
 import { feedImage, feedUrls, foreignFeedUrls, mergeFeeds, type Region } from './feeds';
+import { cachedRead, keepFeeds, type CacheStore, type Kept, type Served } from './newscache.ts';
 
 export type Article = {
   id: string;
@@ -15,7 +16,9 @@ export type Article = {
   region: Region;
 };
 
-export type StorySet = { stories: Article[]; live: boolean };
+// `served`: of de lijst vers was, oud maar bruikbaar (verversing op de achtergrond), of dat de
+// aanvraag op de NOS moest wachten. Alleen voor de metingen.
+export type StorySet = { stories: Article[]; live: boolean; served?: Served<Article[]>['served'] };
 
 // Nederlands nieuws: NOS Binnenland en Politiek (zie lib/feeds.ts; instelbaar met NEWS_FEEDS).
 const FEEDS = feedUrls(process.env.NEWS_FEEDS);
@@ -23,21 +26,25 @@ const FOREIGN_FEEDS = foreignFeedUrls(process.env.NEWS_FOREIGN_FEEDS);
 const FEED_SOURCE = 'NOS';
 // De NOS-feed zelf is tot 60 seconden oud (cache-control: max-age=60). Vaker ophalen heeft dus geen
 // zin; minder vaak maakt vragen als "wat is er de afgelopen 10 minuten gebeurd?" onbetrouwbaar.
+// Ook na een mislukte poging: zo vaak hooguit opnieuw.
 const CACHE_MS = 60 * 1000;
-const FAILED_CACHE_MS = 60 * 1000;
+// Is de NOS even onbereikbaar (alle feeds in een timeout, gezien op 17 november 2026), dan de laatste
+// goede lijst zolang die niet ouder is dan dit. Anders zag de pagina een minuut lang "geen nieuws".
+// Tot die leeftijd krijgt een aanvraag ook meteen de vorige lijst terwijl de nieuwe wordt opgehaald.
+const STALE_MS = 30 * 60 * 1000;
 const MAX_BODY = 6000;
 
-// Alleen server-side: haalt de NOS-feeds op en houdt ze een minuut vast. De pagina houdt het
-// bericht in beeld vast op id, dus nieuwe berichten verschuiven een lopend gesprek niet.
-// Mislukken alle feeds, dan de demo-artikelen.
+// Alleen server-side: haalt de NOS-feeds op en houdt ze een minuut vast (lib/newscache.ts: daarna
+// krijgt een aanvraag meteen de vorige lijst, en komt de nieuwe op de achtergrond). De pagina houdt
+// het bericht in beeld vast op id, dus nieuwe berichten verschuiven een lopend gesprek niet.
+// Mislukt een feed, dan zijn vorige resultaat (tot STALE_MS oud); is er geen Nederlands nieuws, dan
+// de demo-artikelen (live: false).
 // Op globalThis en met één lopende verversing: in de ontwikkelserver heeft elke route een eigen
 // kopie van deze module, en /api/news en /api/explain moeten dezelfde berichten zien.
-type Pool = { at: number; ttl: number; pool: Article[]; live: boolean };
 const store = globalThis as typeof globalThis & {
-  __novaNews?: { cache: Pool | null; loading: Promise<Pool> | null; seen: Map<string, Article> };
+  __novaNewsCache?: { list: CacheStore<Article[]>; feeds: Kept<Article>; seen: Map<string, Article> };
 };
-const news = (store.__novaNews ??= { cache: null, loading: null, seen: new Map() });
-news.seen ??= new Map();
+const news = (store.__novaNewsCache ??= { list: { snapshot: null, loading: null }, feeds: new Map(), seen: new Map() });
 
 // Berichten die de server eerder liet zien, ook als ze intussen uit de feed zijn (de feed houdt
 // alleen de nieuwste 20 per rubriek). Zo kan iemand doorvragen over een bericht dat nog in beeld
@@ -112,34 +119,35 @@ export function parseFeed(xml: string, source: string, region: Region = 'nl'): A
   });
 }
 
-async function loadPool(): Promise<Pool> {
-  if (news.cache && Date.now() - news.cache.at < news.cache.ttl) return news.cache;
-  news.loading ??= fetchPool().finally(() => (news.loading = null));
-  return news.loading;
-}
-
-async function fetchPool(): Promise<Pool> {
+async function fetchPool() {
   const feeds = [
     ...FEEDS.map((url) => ({ url, region: 'nl' as const })),
     ...FOREIGN_FEEDS.map((url) => ({ url, region: 'buitenland' as const })),
   ];
-  const results = await Promise.allSettled(
+  const results = await Promise.all(
     feeds.map(async ({ url, region }) => {
-      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
-      if (!res.ok) throw new Error(`${url}: ${res.status}`);
-      return parseFeed(await res.text(), FEED_SOURCE, region);
+      try {
+        const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+        if (!res.ok) throw new Error(`${url}: ${res.status}`);
+        return { url, items: parseFeed(await res.text(), FEED_SOURCE, region) };
+      } catch (err) {
+        console.error('[news] NOS-feed niet gelezen:', err instanceof Error ? err.message : err);
+        return { url, items: null };
+      }
     }),
   );
-  for (const r of results) if (r.status === 'rejected') console.error('[news] NOS-feed niet gelezen:', r.reason);
+  const now = Date.now();
+  const { lists, fetchedAt, failed, reused } = keepFeeds(results, news.feeds, now, STALE_MS);
+  if (reused) console.error(`[news] ${failed} NOS-feed(s) niet bereikbaar, ${reused} vorige lijst(en) blijven staan`);
   // Nederlandse feeds eerst: staat een bericht ook in Buitenland, dan blijft het Nederlands nieuws.
-  const pool = mergeFeeds(results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])));
+  const pool = mergeFeeds(lists);
   if (pool.some((a) => a.region === 'nl')) {
     remember(pool);
-    return (news.cache = { at: Date.now(), ttl: CACHE_MS, pool, live: true });
+    return { value: pool, live: true, fetchedAt };
   }
   console.error('[news] geen bruikbare Nederlandse NOS-berichten, terugval op demo-artikelen');
-  const demo = demoArticles.map((a) => ({ ...a, image: null, region: 'nl' as const }));
-  return (news.cache = { at: Date.now(), ttl: FAILED_CACHE_MS, pool: demo, live: false });
+  const demo: Article[] = demoArticles.map((a) => ({ ...a, image: null, region: 'nl' as const }));
+  return { value: demo, live: false, fetchedAt: now };
 }
 
 // Zoveel verhalen noemt de opening. De rest van de feed staat erachter, zodat je
@@ -148,22 +156,17 @@ export const OPENING_COUNT = 3;
 
 // Alle berichten uit de feed. Vooraan de drie voor de opening: de nieuwste, met voorkeur
 // voor berichten met genoeg tekst om over door te vragen. Daarna de rest, nieuwste eerst.
-// Met `ids` (van de client) blijft een lopend gesprek bij dezelfde nummering; berichten
-// die sindsdien in de feed zijn gekomen, sluiten achteraan aan.
+// (De nummering van een lopend gesprek bewaakt de pagina zelf, in refreshArticles.)
 // Helemaal achteraan het buitenlandse nieuws, nieuwste eerst: alleen voor vragen, niet voor de
 // opening of de lijst.
-export async function getStories(ids?: string[]): Promise<StorySet> {
-  const { pool, live } = await loadPool();
+// `defer`: houdt een verversing op de achtergrond vast tot ze klaar is (after() in een route).
+export async function getStories(defer?: (task: Promise<unknown>) => void): Promise<StorySet> {
+  const { value: pool, live, served } = await cachedRead(news.list, { load: fetchPool, freshMs: CACHE_MS, maxAgeMs: STALE_MS, defer });
   const newest = (list: Article[]) => [...list].sort((a, b) => b.published.localeCompare(a.published));
   const recent = newest(pool.filter((a) => a.region === 'nl'));
   const foreign = newest(pool.filter((a) => a.region === 'buitenland'));
 
-  if (ids?.length) {
-    const kept = ids.flatMap((id) => recent.filter((a) => a.id === id));
-    if (kept.length > 0) return { stories: [...kept, ...recent.filter((a) => !kept.includes(a)), ...foreign], live };
-  }
-
   const rich = recent.slice(0, 12).filter((a) => a.body.length >= 400);
   const opening = [...rich, ...recent.filter((a) => !rich.includes(a))].slice(0, OPENING_COUNT);
-  return { stories: [...opening, ...recent.filter((a) => !opening.includes(a)), ...foreign], live };
+  return { stories: [...opening, ...recent.filter((a) => !opening.includes(a)), ...foreign], live, served };
 }

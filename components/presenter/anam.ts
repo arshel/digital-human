@@ -1,3 +1,4 @@
+import { speechSpeed } from './speech-speed.ts';
 import type { AnamClient, MessageStreamEvent } from '@anam-ai/js-sdk';
 import type { Presenter, PresenterEvents, Timing, TimingStep } from './types.ts';
 
@@ -12,6 +13,9 @@ import type { Presenter, PresenterEvents, Timing, TimingStep } from './types.ts'
 //   gestopte fragmenten tellen nooit meer.
 // - 'ready' pas bij het eerste echte beeld (VIDEO_PLAY_STARTED): anders staat er een leeg
 //   video-element in beeld terwijl Anam nog opstart.
+// - Metingen (types.ts): token, de sessiestart van de SDK, SESSION_READY, CONNECTION_ESTABLISHED,
+//   VIDEO_PLAY_STARTED, tekst verstuurd en het eerste transcriptstuk. Alleen van de verbinding die nu
+//   geldt: een late gebeurtenis van een afgebroken verbinding telt niet.
 // - Begin en einde van het spreken: het eerste transcriptstuk van het fragment, en endOfSpeech of
 //   interrupted. De zin in beeld volgt hoeveel van de tekst Anam al heeft uitgesproken.
 // - interruptPersona() stopt meteen. Pauze is dus echt; verder spreekt de rest opnieuw uit.
@@ -89,9 +93,13 @@ const defaultDeps = (): AnamDeps => ({
   loadSdk: () => import('@anam-ai/js-sdk'),
   fetch: (...args) => fetch(...args),
   now: () => performance.now(),
-  debug: (info) => {
-    fetch('/api/anam/debug', { method: 'POST', body: JSON.stringify(info), keepalive: true }).catch(() => {});
-  },
+  // Alleen in de ontwikkelserver: in productie geeft /api/anam/debug 404, dus daar niets sturen.
+  debug:
+    process.env.NODE_ENV === 'development'
+      ? (info) => {
+          fetch('/api/anam/debug', { method: 'POST', body: JSON.stringify(info), keepalive: true }).catch(() => {});
+        }
+      : undefined,
   audio: outgoingAudio,
   microphone: () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
 });
@@ -104,6 +112,36 @@ const FIRST_FRAME_MS = 5000;
 
 export class AnamPresenter implements Presenter {
   readonly canListen = true;
+  private speed = 1;
+  private appliedSpeed: number | null = null;
+  private speedQueue: Promise<void> = Promise.resolve();
+  private speedPending: { value: number; resolve: () => void; reject: (error: Error) => void } | null = null;
+
+  async setSpeechSpeed(value: number): Promise<void> {
+    this.speed = speechSpeed(value);
+    const next = this.speed;
+    const update = this.speedQueue.catch(() => {}).then(async () => {
+      if (!this.client || this.appliedSpeed === next) return;
+      const client = this.client;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.speedPending = null;
+          reject(new Error('Anam heeft de tempowijziging niet bevestigd.'));
+        }, 15000);
+        this.speedPending = {
+          value: next,
+          resolve: () => { clearTimeout(timer); this.speedPending = null; this.appliedSpeed = next; resolve(); },
+          reject: (error) => { clearTimeout(timer); this.speedPending = null; reject(error); },
+        };
+        try {
+          client.sendDataMessage(JSON.stringify({ message_type: 'persona_config', session_id: client.getActiveSessionId(), data: { voiceGenerationOptions: { speed: next } } }));
+        } catch (error) { this.speedPending?.reject(error instanceof Error ? error : new Error('Tempo wijzigen mislukt.')); }
+      });
+    });
+    this.speedQueue = update;
+    return update;
+  }
+
   private video: HTMLVideoElement;
   // De greenscreenversie van Nova vragen (lib/greenscreen.ts): alleen als de pagina die vrijstaand
   // kan tonen (WebGL werkt). De server beslist of die er is; anders de gewone avatar.
@@ -168,17 +206,23 @@ export class AnamPresenter implements Presenter {
   private async open(): Promise<boolean> {
     const conn = ++this.connection;
     const current = () => conn === this.connection;
+    const mark = (step: TimingStep, detail?: string) => {
+      if (current()) this.mark(step, detail ? { detail } : {});
+    };
     let client: AnamClient | null = null;
     this.events.onState('connecting');
     this.mark('connect-start');
     try {
+      const initialSpeed = this.speed;
+      mark('token-start');
       const res = await this.deps.fetch('/api/anam/session', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ greenscreen: this.greenscreen, variant: this.variant }),
+        body: JSON.stringify({ greenscreen: this.greenscreen, variant: this.variant, speechSpeed: initialSpeed }),
       });
       const data = await res.json().catch(() => null);
       if (!current()) return false;
+      mark('token-end', res.ok ? undefined : `http-${res.status}`);
       if (!res.ok || !data?.sessionToken) throw new Error(data?.error ?? 'De avatar kan nu niet starten.');
 
       const sdk = await this.deps.loadSdk();
@@ -190,13 +234,32 @@ export class AnamPresenter implements Presenter {
       client.addListener(sdk.AnamEvent.CONNECTION_CLOSED, (reason: unknown) => {
         if (current()) this.dropped(String(reason));
       });
+      client.addListener(sdk.AnamEvent.PERSONA_CONFIG_UPDATE_APPLIED, (event) => {
+        if (!current()) return;
+        const after = event.changedFields?.voiceGenerationOptions?.after as { speed?: number } | undefined;
+        const direct = event.changedFields?.['voice_generation_options.speed']?.after
+          ?? event.changedFields?.['voiceGenerationOptions.speed']?.after;
+        if ((after?.speed ?? direct) === this.speedPending?.value) this.speedPending?.resolve();
+      });
+      client.addListener(sdk.AnamEvent.SERVER_WARNING, () => {
+        if (current()) this.speedPending?.reject(new Error('Anam kon het tempo niet wijzigen.'));
+      });
+      // Vóór streamToVideoElement(), zoals de SDK-documentatie vraagt: anders kan een event al
+      // voorbij zijn.
+      client.addListener(sdk.AnamEvent.SESSION_READY, () => mark('session-ready'));
+      client.addListener(sdk.AnamEvent.CONNECTION_ESTABLISHED, () => mark('connection-established'));
       let firstFrame!: () => void;
       const playing = new Promise<void>((resolve) => (firstFrame = resolve));
-      client.addListener(sdk.AnamEvent.VIDEO_PLAY_STARTED, () => firstFrame());
+      client.addListener(sdk.AnamEvent.VIDEO_PLAY_STARTED, () => {
+        mark('first-frame', this.size());
+        firstFrame();
+      });
       this.building = client;
       this.video.id ||= VIDEO_ID;
       this.outgoing ??= this.deps.audio();
+      mark('sdk-start');
       await client.streamToVideoElement(this.video.id, this.outgoing.stream);
+      mark('sdk-started');
       // Wachten op het eerste echte beeld, maar nooit eindeloos.
       let frameTimer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([playing, new Promise((resolve) => (frameTimer = setTimeout(resolve, FIRST_FRAME_MS)))]);
@@ -204,6 +267,9 @@ export class AnamPresenter implements Presenter {
       if (this.building === client) this.building = null;
       if (!current()) return this.abandon(client);
       this.client = client;
+      this.appliedSpeed = initialSpeed;
+      await this.setSpeechSpeed(this.speed);
+      if (!current()) return this.abandon(client);
       // Met de werkelijke resolutie van de stream: die kan lager zijn dan het wachtbeeld.
       this.mark('connected', { detail: `anam/${this.size()}` });
       this.events.onState('ready');
@@ -345,9 +411,9 @@ export class AnamPresenter implements Presenter {
     this.talking = true;
     this.requested = false;
     this.sentence = -1;
-    this.mark('playing', { cycle: this.cycle, detail: this.size() });
-    // Anam meldt geen apart "geluid hoorbaar"; het eerste transcriptstuk valt daarmee samen.
-    this.mark('audio', { cycle: this.cycle });
+    // Het eerste transcriptstuk: Anam meldt dat het spreken begint. Geen gemeten geluid; dat zou
+    // 'audio' zijn, en dat meet deze presentator niet.
+    this.mark('transcript', { cycle: this.cycle, detail: this.size() });
     this.follow();
     if (!this.paused) this.events.onState('speaking');
   }
@@ -424,6 +490,8 @@ export class AnamPresenter implements Presenter {
 
   async disconnect(reason = '') {
     const wasConnecting = this.connecting !== null;
+    this.speedPending?.reject(new Error('Verbinding gesloten.'));
+    this.appliedSpeed = null;
     this.connection++;
     this.connecting = null;
     const building = this.building;
@@ -445,6 +513,8 @@ export class AnamPresenter implements Presenter {
 
   // Anam of het netwerk sloot de verbinding.
   private dropped(reason: string) {
+    this.speedPending?.reject(new Error('Verbinding verbroken.'));
+    this.appliedSpeed = null;
     if (!this.client) return;
     if (this.talking) {
       this.position = Math.max(this.from, this.sentence);

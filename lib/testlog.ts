@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const DIR = path.join(process.cwd(), 'logs');
 
-export async function logLine(file: 'answers', entry: Record<string, unknown>) {
+export async function logLine(file: 'answers' | 'timing', entry: Record<string, unknown>) {
   if (process.env.NOVA_TEST_LOG === '0') return;
   try {
     await mkdir(DIR, { recursive: true });

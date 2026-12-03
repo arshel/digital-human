@@ -595,6 +595,52 @@ html:has(dialog[open]) {
   margin-top: 0.5rem;
   font-size: 0.8125rem;
 }
+/* Opgezochte NOS-artikelen onder een antwoord en in het Bron-paneel (lib/background.ts). */
+.background-sources {
+  margin-top: 0.6rem;
+}
+.background-sources ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* Met foto: foto links, titel en datums rechts. Zonder foto gewoon onder elkaar. */
+.background-sources li:has(> .background-thumb) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.6rem;
+  align-items: start;
+}
+.background-sources li > :not(.background-thumb) {
+  grid-column: 2;
+}
+.background-thumb {
+  grid-row: span 2;
+  width: 4.5rem;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 0.375rem;
+}
+.background-sources .link {
+  display: inline;
+  min-height: 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.background-sources .link svg {
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-left: 0.25rem;
+  vertical-align: -0.1em;
+}
+.background-meta {
+  display: block;
+  color: #414d64;
+  font-size: 0.75rem;
+}
 .controls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1686,4 +1732,105 @@ html:has(dialog[open]) {
   margin-left: auto;
   background: #edf3ff;
   border-top-right-radius: 0.25rem;
+}
+
+/* Spreektempo: twee smalle regels in de afspeelbalk. Boven de titel en de schuif, onder een korte
+   melding en de drie standen; de gekozen stand vet en blauw. */
+.speech-speed {
+  --thumb: 1.125rem;
+  display: grid;
+  grid-template-columns: auto 9.5rem;
+  grid-template-areas: "title track" "note stops";
+  align-items: center;
+  column-gap: 0.65rem;
+  row-gap: 0.1rem;
+  font-size: 0.75rem;
+}
+.speech-speed-title {
+  grid-area: title;
+  color: var(--ink);
+  font-weight: 600;
+}
+.speech-speed-track {
+  grid-area: track;
+  position: relative;
+  height: 1.5rem;
+}
+.speech-speed-rail {
+  position: absolute;
+  inset: 50% calc(var(--thumb) / 2) auto;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--border);
+  border-radius: 1px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+.speech-speed-rail i {
+  width: 6px;
+  height: 6px;
+  margin-inline: -3px;
+  border-radius: 50%;
+  background: var(--border);
+}
+.speech-speed input {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.speech-speed input::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+.speech-speed input::-moz-range-track { height: 100%; background: transparent; }
+.speech-speed input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((1.5rem - var(--thumb)) / 2);
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid var(--paper);
+  box-shadow: 0 0 0 1px var(--accent), 0 1px 3px #10203a33;
+}
+.speech-speed input::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid var(--paper);
+  box-shadow: 0 0 0 1px var(--accent), 0 1px 3px #10203a33;
+}
+.speech-speed input:focus { outline: none; }
+.speech-speed input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 0.75rem; }
+.speech-speed-note {
+  grid-area: note;
+  margin: 0;
+  min-height: 1em;
+  font-size: 0.6875rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.speech-speed-note.is-problem { color: var(--problem); }
+.speech-speed-stops {
+  grid-area: stops;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  font-size: 0.6875rem;
+  color: var(--muted);
+  line-height: 1.2;
+}
+.speech-speed-stops span { cursor: pointer; padding-block: 0.1rem; }
+.speech-speed-stops span:first-child { justify-self: start; }
+.speech-speed-stops span:last-child { justify-self: end; }
+.speech-speed-stops .is-on { color: var(--accent-strong); font-weight: 700; }
+/* Telefoon: de afspeelbalk loopt over meerdere regels; het tempo krijgt een eigen regel. */
+@media (max-width: 46rem) {
+  .speech-speed { order: 2; flex: 1 1 100%; grid-template-columns: auto minmax(8rem, 12rem); }
 }

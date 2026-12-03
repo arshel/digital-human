@@ -37,6 +37,8 @@ function browserSynth() {
 }
 
 export class SimulatedPresenter implements Presenter {
+  private speed = RATE;
+  async setSpeechSpeed(value: number) { this.speed = value; }
   private events: PresenterEvents;
   private synth: SpeechSynthesis | null;
   private voice: SpeechSynthesisVoice | null = null;
@@ -114,7 +116,7 @@ export class SimulatedPresenter implements Presenter {
       const u = new SpeechSynthesisUtterance(this.lines[i]);
       u.voice = this.voice;
       u.lang = this.voice.lang;
-      u.rate = RATE;
+      u.rate = this.speed;
       u.onend = () => this.say(i + 1, id);
       u.onerror = () => {
         // Zelf gestopt? Dan telt deze beurt al niet meer. Anders lukte voorlezen niet.
@@ -126,7 +128,7 @@ export class SimulatedPresenter implements Presenter {
       this.utterance = u;
       this.synth.speak(u);
     } else {
-      const ms = this.lines[i].split(/\s+/).length * WORD_MS + SENTENCE_GAP_MS;
+      const ms = this.lines[i].split(/\s+/).length * WORD_MS / this.speed + SENTENCE_GAP_MS;
       this.timer = setTimeout(() => this.say(i + 1, id), ms);
     }
   }

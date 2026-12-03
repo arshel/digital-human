@@ -18,11 +18,38 @@ export type PresenterState =
 export type Timing = 'sentence' | 'simulated' | 'none';
 
 
-// Meetpunten voor de ontwikkelserver (app/api/timing). Verbindingsgebeurtenissen horen bij geen
-// cyclus; fragmentgebeurtenissen dragen het cyclusnummer dat de pagina aan speak() meegaf, zodat
-// een laat event van een oud fragment de meting van het nieuwe niet raakt. `at` komt van dezelfde
-// klok als performance.now().
-export type TimingStep = 'connect-start' | 'connected' | 'closed' | 'speak-sent' | 'speak-accepted' | 'playing' | 'audio';
+// Meetpunten voor de metingen per klik (app/api/timing, lib/timinglog.ts). Verbindingsgebeurtenissen
+// horen bij geen cyclus; fragmentgebeurtenissen dragen het cyclusnummer dat de pagina aan speak()
+// meegaf, zodat een laat event van een oud fragment de meting van het nieuwe niet raakt. `at` komt
+// van dezelfde klok als performance.now().
+//
+// - connect-start / connected: verbinden begint / Nova is bruikbaar (na het eerste beeld, of na 5 s
+//   zonder beeld).
+// - token-start / token-end: het sessietoken aanvragen bij onze server (die vraagt het bij Anam).
+// - sdk-start / sdk-started: streamToVideoElement(). De SDK start de sessie bij Anam en begint de
+//   verbinding; klaar betekent niet dat de verbinding er al is.
+// - session-ready, connection-established, first-frame: de SDK-events SESSION_READY,
+//   CONNECTION_ESTABLISHED (WebRTC) en VIDEO_PLAY_STARTED (eerste getoonde beeld).
+// - speak-sent / speak-accepted: de tekst gaat naar Anam / de SDK heeft hem afgegeven.
+// - transcript: het eerste transcriptstuk van het fragment. Anam meldt daarmee dat het spreken
+//   begint; het is géén gemeten geluid.
+// - audio: werkelijk gemeten geluid. Wordt nu door geen enkele presentator gemeten.
+export const TIMING_STEPS = [
+  'connect-start',
+  'token-start',
+  'token-end',
+  'sdk-start',
+  'sdk-started',
+  'session-ready',
+  'connection-established',
+  'first-frame',
+  'connected',
+  'speak-sent',
+  'speak-accepted',
+  'transcript',
+  'audio',
+] as const;
+export type TimingStep = (typeof TIMING_STEPS)[number] | 'closed';
 export type TimingEvent = { step: TimingStep; at: number; cycle?: number; detail?: string };
 
 export type PresenterEvents = {
@@ -46,6 +73,7 @@ export interface Presenter {
   // Spreek deze zinnen uit, vanaf zin `from`. Een nieuw fragment stopt het vorige. `cycle` is
   // alleen voor de metingen.
   speak(sentences: string[], from?: number, cycle?: number): Promise<void>;
+  setSpeechSpeed(value: number): Promise<void>;
   pause(): void;
   resume(): Promise<void>;
   // Het laatste fragment nog een keer, vanaf het begin.

@@ -1,7 +1,7 @@
 // OpenAI, via dezelfde chat-API als Groq en Mistral (lib/openai-chat.ts). Alleen server-side.
 // Standaard gpt-4.1-mini: snel en goed in het Nederlands. Andere modellen: OPENAI_MODELS.
 
-import { chatProvider, modelList } from './openai-chat';
+import { chatProvider, modelList } from './openai-chat.ts';
 
 // Nieuwere redeneermodellen (gpt-5, o-serie) kennen geen max_tokens en geen eigen temperature.
 // Een veld op undefined valt weg uit het verzoek.

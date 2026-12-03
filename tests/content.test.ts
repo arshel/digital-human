@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { fallbackExplanation, sourceSentences } from '../lib/fallback.ts';
-import { ACTIONS, buildPrompt, SYSTEM, type Action } from '../lib/prompt.ts';
+import { ACTIONS, buildPrompt, coreWords, SYSTEM, type Action } from '../lib/prompt.ts';
 import { cleanSpoken, splitSentences } from '../lib/spoken.ts';
 import { validateExplain } from '../lib/validate.ts';
 import type { NewsArticle } from '../lib/articles.ts';
@@ -121,5 +121,17 @@ describe('terugval zonder Gemini', () => {
 
   it('zegt eerlijk dat iets niet in het bericht staat', () => {
     assert.match(fallbackExplanation(articles[2], 'question', 'Wat kost een kaartje voor de zaal?'), /^Dat staat niet in dit bericht\./);
+  });
+});
+
+describe('NOVA_CORE_WORDS', () => {
+  it('alleen "min-max" telt; anders 35-50, nooit NaN in de opdracht', () => {
+    assert.deepEqual(coreWords('40-60'), [40, 60]);
+    assert.deepEqual(coreWords(' 30 - 45 '), [30, 45]);
+    assert.deepEqual(coreWords(undefined), [35, 50]);
+    assert.deepEqual(coreWords('40'), [35, 50], 'één getal');
+    assert.deepEqual(coreWords('35–50'), [35, 50], 'gedachtestreepje');
+    assert.deepEqual(coreWords('50-35'), [35, 50], 'max kleiner dan min');
+    assert.deepEqual(coreWords('0-10'), [35, 50]);
   });
 });

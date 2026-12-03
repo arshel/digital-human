@@ -6,7 +6,7 @@
 // Getest op 27 oktober 2026: qwen schrijft de kortste zinnen (ongeveer 7 woorden, dicht bij A2);
 // gpt-oss-120b is precies maar schrijft langere zinnen en moeilijkere woorden.
 
-import { chatProvider, modelList } from './openai-chat';
+import { chatProvider, modelList } from './openai-chat.ts';
 
 export const generateJson = chatProvider({
   name: 'Groq',

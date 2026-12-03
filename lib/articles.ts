@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import evalContext from '../evaluation/context.nl.json';
 import testSet from '../data/test-articles.json';
 import type { Region } from './feeds';
-import { getStories, seenArticle, type Article } from './news';
+import { getStories, seenArticle, type Article, type StorySet } from './news';
 
 // Welke berichten Nova vertelt. Alleen server-side: de brontekst en de hulpnotities gaan naar
 // Gemini, de browser krijgt alleen de gegevens voor titel en bron (ArticleMeta).
@@ -106,18 +106,26 @@ function fromFeed(s: Article): NewsArticle {
   });
 }
 
-export async function getArticles(): Promise<{ articles: NewsArticle[]; live: boolean }> {
+// `defer`: een route geeft after() mee, zodat een verversing van de NOS-feeds op de achtergrond
+// afgemaakt wordt (lib/news.ts). `served`: hoe de lijst er kwam, voor de metingen.
+export async function getArticles(
+  defer?: (task: Promise<unknown>) => void,
+): Promise<{ articles: NewsArticle[]; live: boolean; served?: StorySet['served'] }> {
   if (NEWS_MODE === 'test') return { articles: TEST_ARTICLES, live: true };
   if (NEWS_MODE === 'eval') return { articles: evalArticles(), live: true };
 
-  const { stories, live } = await getStories();
-  return { live, articles: stories.map(fromFeed) };
+  const { stories, live, served } = await getStories(defer);
+  return { live, served, articles: stories.map(fromFeed) };
 }
 
 // Ook een bericht dat intussen uit de feed is, maar dat de server eerder liet zien (lib/news.ts):
 // dan kan iemand nog doorvragen over het bericht in beeld.
-export async function findArticle(id: string) {
-  const { articles, live } = await getArticles();
+export async function findArticle(id: string, defer?: (task: Promise<unknown>) => void) {
+  return pickArticle(id, await getArticles(defer));
+}
+
+// Hetzelfde, in een lijst die de route al heeft opgehaald.
+export function pickArticle(id: string, { articles, live }: { articles: NewsArticle[]; live: boolean }) {
   if (!live) return null;
   const article = articles.find((a) => a.id === id);
   if (article) return article;

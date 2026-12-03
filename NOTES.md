@@ -66,6 +66,14 @@ Gewijzigd op 27 okt 2026: testprototype met D-ID. Waarom: de opdracht vraagt een
 - D-ID vervangt LiveAvatar en de browserstem: een Clips-agent in `ChatMode.DirectPlayback` (alleen `speak()`, geen LLM van D-ID). Ontwikkelmodus is de standaard. Op 30 okt 2026 vervangen door Anam (sneller, echte pauze, ondertiteling die meeloopt); zie de README, onder "Anam: wat de integratie wel en niet kan".
 - Anam: lezen (avatars, stemmen) en een avatar maken mag Claude zelf; een sessie (kost minuten) start alleen de gebruiker zelf.
 
+Gewijzigd op 24 nov 2026: wachttijd tussen vraag en antwoord.
+- Een 429 of 503 zet dat model in de wacht, voor alle aanvragen in het proces: zo lang als de aanbieder zegt (Retry-After of de wachttijd in de foutmelding). Zonder wachttijd 30 seconden, hooguit 10 minuten (`lib/cooldown.ts`). Eerder probeerde elke stap van een vraag alle Groq-modellen opnieuw, en bij Gemini gold minstens een minuut, ook als Google 10 seconden noemde.
+- Eén deadline voor de hele vraag: 25 seconden, instelbaar met `NOVA_QUESTION_DEADLINE_MS` (`lib/budget.ts`). De beslissing en het zoeken laten 6 seconden over voor het antwoord. Een model dat in dezelfde vraag al vastliep, komt in die vraag niet nog eens aan de beurt. Afbreken door de gebruiker blijft apart: dan komt er geen terugval.
+- De nieuwslijst komt meteen terug als die bruikbaar is (live en hooguit 30 minuten oud). De verversing loopt dan op de achtergrond, via `after()` (`lib/newscache.ts`). Een feed die mislukt, houdt zijn vorige resultaat, zodat één rubriek in een timeout de lijst niet korter maakt.
+- Eén wachtrij voor het taalmodel (`lib/modelqueue.ts`): hooguit 3 gebruikersaanroepen tegelijk; voorbereiding alleen in een rustig moment en als het eerste model niet in de wacht staat. Zolang de voorbereiding wacht, neemt ze geen plek in. `/api/news` zet de basisuitleg alleen klaar met `?voorbereiden=1`, dus vóór Start. Daarvoor zette elke verversing van de lijst die van het eerste bericht klaar.
+- Rij, cooldowns en nieuwscache leven in het geheugen van één serverproces. Met meerdere instanties heeft elke instantie haar eigen rij, terwijl het quotum bij Groq gedeeld is.
+- Metingen: `timingVersion: 2` in het testlog. `answerMs` heet nu `answerFullMs`: het was altijd de volledige generatie, niet het eerste token. Nieuw zijn `queueMs`, `classifyMs`, `deadlineMs`, `deadlineHit` en `newsCache`.
+
 ## Codeconventies
 
 - Lean. Geen abstracties die nog niks abstraheren, geen defensieve wrappers, geen helperlaag voor iets dat één keer voorkomt.

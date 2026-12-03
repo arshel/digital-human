@@ -10,8 +10,8 @@ import type { TimingEvent } from '../components/presenter/types.ts';
 type Listener = (...args: unknown[]) => void;
 type Chunk = { correlationId: string; text: string; end: boolean };
 
-function setup({ sessionStatus = 200, micDenied = false } = {}) {
-  const calls = { session: 0, create: 0, stream: 0, chunks: [] as Chunk[], interrupt: 0, stop: 0, options: [] as unknown[], mic: 0, micStopped: 0, attach: 0, detach: 0, audioIn: [] as unknown[] };
+function setup({ sessionStatus = 200, micDenied = false, speedRejected = false, skipEvents = [] as string[] } = {}) {
+  const calls = { session: 0, create: 0, stream: 0, chunks: [] as Chunk[], interrupt: 0, stop: 0, options: [] as unknown[], mic: 0, micStopped: 0, attach: 0, detach: 0, data: [] as unknown[], audioIn: [] as unknown[] };
   const listening: string[] = [];
   const heard: string[] = [];
   const states: string[] = [];
@@ -19,6 +19,8 @@ function setup({ sessionStatus = 200, micDenied = false } = {}) {
   const timings: TimingEvent[] = [];
   const clients: { listeners: Record<string, Listener> }[] = [];
   let hold: Promise<void> | null = null;
+  // Elke meting een tik later: zo is de volgorde in de tijd te controleren.
+  let clock = 0;
 
   const deps: AnamDeps = {
     fetch: (async () => {
@@ -27,7 +29,7 @@ function setup({ sessionStatus = 200, micDenied = false } = {}) {
     }) as typeof fetch,
     loadSdk: async () =>
       ({
-        AnamEvent: { MESSAGE_STREAM_EVENT_RECEIVED: 'MESSAGE_STREAM_EVENT_RECEIVED', CONNECTION_CLOSED: 'CONNECTION_CLOSED', VIDEO_PLAY_STARTED: 'VIDEO_PLAY_STARTED' },
+        AnamEvent: { MESSAGE_STREAM_EVENT_RECEIVED: 'MESSAGE_STREAM_EVENT_RECEIVED', CONNECTION_CLOSED: 'CONNECTION_CLOSED', VIDEO_PLAY_STARTED: 'VIDEO_PLAY_STARTED', PERSONA_CONFIG_UPDATE_APPLIED: 'PERSONA_CONFIG_UPDATE_APPLIED', SERVER_WARNING: 'SERVER_WARNING', SESSION_READY: 'SESSION_READY', CONNECTION_ESTABLISHED: 'CONNECTION_ESTABLISHED' },
         createClient: (_token: string, options: unknown) => {
           calls.create++;
           calls.options.push(options);
@@ -41,7 +43,17 @@ function setup({ sessionStatus = 200, micDenied = false } = {}) {
               calls.audioIn.push(audio);
               await new Promise((r) => setTimeout(r, 5));
               if (hold) await hold;
-              this.listeners.VIDEO_PLAY_STARTED?.(); // eerste beeld
+              // Zoals de echte SDK: sessie klaar, WebRTC verbonden, eerste beeld.
+              for (const event of ['SESSION_READY', 'CONNECTION_ESTABLISHED', 'VIDEO_PLAY_STARTED']) {
+                if (!skipEvents.includes(event)) this.listeners[event]?.();
+              }
+            },
+            getActiveSessionId: () => 'test-session',
+            sendDataMessage(message: string) {
+              const data = JSON.parse(message);
+              calls.data.push(data);
+              if (speedRejected) { this.listeners.SERVER_WARNING?.('Invalid voice generation options'); return; }
+              this.listeners.PERSONA_CONFIG_UPDATE_APPLIED?.({ changedFields: { 'voice_generation_options.speed': { after: data.data.voiceGenerationOptions.speed } } });
             },
             createTalkMessageStream: (correlationId: string) => ({
               streamMessageChunk: async (text: string, end: boolean) => {
@@ -59,7 +71,7 @@ function setup({ sessionStatus = 200, micDenied = false } = {}) {
           return client;
         },
       }) as never,
-    now: () => 0,
+    now: () => ++clock,
     debug: () => {},
     // Stille geluidsstroom naar Anam; de microfoon wordt er alleen tijdens luisteren op aangesloten.
     audio: () => ({ stream: { id: 'stil' } as unknown as MediaStream, attach: () => void calls.attach++, detach: () => void calls.detach++, close: () => {} }),
@@ -159,7 +171,7 @@ describe('AnamPresenter', () => {
     assert.equal(t.states.at(-1), 'loading', 'het nieuwe is nog niet begonnen');
     t.say('Nieuw', { id: 'persona::nieuw' }); // elk Anam-bericht heeft een eigen id
     assert.equal(t.states.at(-1), 'speaking');
-    assert.deepEqual(t.timings.filter((e) => e.step === 'playing').map((e) => e.cycle), [1, 2]);
+    assert.deepEqual(t.timings.filter((e) => e.step === 'transcript').map((e) => e.cycle), [1, 2]);
   });
 
   it('gestopt vóór het begint: wordt onderbroken en nooit hoorbaar gemeld', async () => {
@@ -329,3 +341,92 @@ it('verbinden mislukt: een bekende Anam-fout geeft een eigen melding', async () 
   assert.equal(connectMessage(new Error('De avatar kan nu niet starten.')), 'De avatar kan nu niet starten.');
   assert.equal(connectMessage(new Error('iets anders')), 'Verbinding mislukt. Probeer opnieuw.');
 });
+
+it('spreektempo: voorkeur vóór verbinden, live wijzigen en ongewijzigde waarde dedupliceren zonder sessieherstart', async () => {
+  const t = setup();
+  await t.presenter.setSpeechSpeed(0.8);
+  assert.equal(t.calls.session, 0);
+  await t.presenter.connect();
+  await t.presenter.setSpeechSpeed(1.2);
+  await t.presenter.setSpeechSpeed(1.2);
+  assert.equal(t.calls.session, 1);
+  assert.equal(t.calls.stop, 0);
+  assert.equal(t.calls.interrupt, 0);
+  assert.deepEqual(t.calls.data.map((d: any) => d.data.voiceGenerationOptions.speed), [1.2]);
+  await t.presenter.speak(['Het gesprek gaat verder.']);
+  assert.equal(t.calls.chunks.at(-1)?.text, 'Het gesprek gaat verder.');
+});
+
+it('een afgewezen tempowijziging meldt een fout en behoudt de bestaande sessie', async () => {
+  const t = setup({ speedRejected: true });
+  await t.presenter.connect();
+  await assert.rejects(t.presenter.setSpeechSpeed(.7), /tempo niet wijzigen/);
+  assert.equal(t.calls.session, 1);
+  assert.equal(t.calls.stop, 0);
+  await t.presenter.speak(['De chat blijft werken.']);
+  assert.equal(t.calls.chunks.at(-1)?.text, 'De chat blijft werken.');
+});
+
+// Metingen bij Start: elke stap van het verbinden apart, alleen van de verbinding die nu geldt, en het
+// eerste transcriptstuk los van gemeten geluid (dat meet deze presentator niet).
+describe('AnamPresenter: metingen bij Start', () => {
+  const steps = (t: ReturnType<typeof setup>) => t.timings.filter((e) => e.step !== 'closed').map((e) => e.step);
+
+  it('meet de hele keten, in volgorde', async () => {
+    const t = setup();
+    await t.presenter.speak(LINES, 0, 1);
+    t.say('Eerste zin ');
+    assert.deepEqual(steps(t), [
+      'connect-start',
+      'token-start',
+      'token-end',
+      'sdk-start',
+      'session-ready',
+      'connection-established',
+      'first-frame',
+      'sdk-started',
+      'connected',
+      'speak-sent',
+      'speak-accepted',
+      'transcript',
+    ]);
+    const at = t.timings.map((e) => e.at);
+    assert.deepEqual(at, [...at].sort((a, b) => a - b), 'de tijden lopen op');
+    assert.equal(t.timings.find((e) => e.step === 'transcript')?.cycle, 1);
+    assert.ok(!steps(t).includes('audio'), 'het transcript is geen gemeten geluid');
+  });
+
+  it('ontbrekende SDK-events: de rest wordt gewoon gemeten', async () => {
+    const t = setup({ skipEvents: ['SESSION_READY', 'CONNECTION_ESTABLISHED'] });
+    await t.presenter.speak(LINES, 0, 1);
+    t.say('Eerste');
+    assert.ok(!steps(t).includes('session-ready'));
+    assert.ok(!steps(t).includes('connection-established'));
+    assert.ok(steps(t).includes('first-frame'));
+    assert.equal(steps(t).at(-1), 'transcript');
+  });
+
+  it('een mislukte tokenaanvraag staat als code bij het einde van de aanvraag', async () => {
+    const t = setup({ sessionStatus: 502 });
+    await assert.rejects(t.presenter.connect());
+    assert.equal(t.timings.find((e) => e.step === 'token-end')?.detail, 'http-502');
+    assert.ok(!steps(t).includes('sdk-start'));
+  });
+
+  it('late events van een vorige verbinding tellen niet', async () => {
+    const t = setup();
+    await t.presenter.speak(LINES, 0, 1);
+    const old = t.clients[0];
+    await t.presenter.disconnect('idle');
+    await t.presenter.speak(LINES, 0, 2);
+    const before = t.timings.length;
+    old.listeners.SESSION_READY?.();
+    old.listeners.CONNECTION_ESTABLISHED?.();
+    old.listeners.VIDEO_PLAY_STARTED?.();
+    t.say('Eerste', {}, old as never);
+    assert.equal(t.timings.length, before, 'niets van de oude verbinding');
+    t.say('Eerste');
+    assert.deepEqual(t.timings.slice(before).map((e) => [e.step, e.cycle]), [['transcript', 2]]);
+  });
+});
+

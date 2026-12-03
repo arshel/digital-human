@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { speechSpeed as normalizeSpeed } from './speech-speed.ts';
 import { AnamPresenter } from './anam.ts';
 import { SimulatedPresenter } from './simulated.ts';
 import { idleTimerRuns, type ListenState, type Presenter, type PresenterState, type Timing, type TimingEvent } from './types.ts';
@@ -24,6 +25,7 @@ export function usePresenter(
   greenscreen = false,
   variant: string | null = null,
 ) {
+  const speed = useRef(1);
   const video = useRef<HTMLVideoElement>(null);
   const engine = useRef<Presenter | null>(null);
   const [state, setState] = useState<PresenterState>('idle');
@@ -55,6 +57,7 @@ export function usePresenter(
       };
       engine.current = mode === 'anam' && video.current ? new AnamPresenter(video.current, events) : new SimulatedPresenter(events);
       if (engine.current instanceof AnamPresenter) Object.assign(engine.current, greenscreenRef.current);
+      void engine.current.setSpeechSpeed(speed.current);
       setTiming(engine.current.timing);
     }
     return engine.current;
@@ -101,6 +104,10 @@ export function usePresenter(
   }, []);
 
   return {
+    setSpeechSpeed: async (value: number) => {
+      speed.current = normalizeSpeed(value);
+      await engine.current?.setSpeechSpeed(speed.current);
+    },
     video,
     state,
     detail,

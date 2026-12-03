@@ -1,0 +1,22 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Nova: Codex-review",
+      "type": "process",
+      "command": "python3",
+      "args": ["${workspaceFolder}/scripts/claude-review.py", "--manual"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Nova: reviewkoppeling testen zonder Codex",
+      "type": "process",
+      "command": "python3",
+      "args": ["${workspaceFolder}/scripts/claude-review.py", "--dry-run"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}

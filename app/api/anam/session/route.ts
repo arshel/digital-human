@@ -1,3 +1,4 @@
+import { speechSpeed } from '@/components/presenter/speech-speed';
 import { AVATAR_MODE } from '@/lib/config';
 import { sessionAvatarId, sessionVideoSize } from '@/lib/greenscreen';
 import { rateLimited, tooMany } from '@/lib/ratelimit';
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
   // De greenscreenversie van Nova alleen als de pagina erom vraagt (die kan haar dan vrijstaand
   // tonen) én die is ingesteld (lib/greenscreen.ts). Anders de gewone avatar.
   const body: unknown = await req.json().catch(() => null);
-  const asked = body && typeof body === 'object' ? (body as { greenscreen?: unknown; variant?: unknown }) : {};
+  const asked = body && typeof body === 'object' ? (body as { greenscreen?: unknown; variant?: unknown; speechSpeed?: unknown }) : {};
   const wantsGreenscreen = asked.greenscreen === true;
   // Welke greenscreenvariant; alleen een naam uit de instellingen telt (lib/greenscreen.ts).
   const variant = typeof asked.variant === 'string' ? asked.variant.slice(0, 40) : null;
@@ -42,6 +43,7 @@ export async function POST(req: Request) {
         name: 'Nova',
         avatarId,
         voiceId,
+        voiceGenerationOptions: { model: 'eleven_flash_v2_5', speed: speechSpeed(typeof asked.speechSpeed === 'number' ? asked.speechSpeed : 1) },
         llmId: 'CUSTOMER_CLIENT_V1',
         languageCode: 'nl',
         // Vangnet tegen een vergeten tabblad: een sessie stopt na 15 minuten.

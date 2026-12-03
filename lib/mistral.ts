@@ -2,7 +2,7 @@
 // ook de vragen van deelnemers. Voor een echte gebruikerstest: betaald plan, of deelnemers dat
 // vooraf laten weten.
 
-import { chatProvider, modelList } from './openai-chat';
+import { chatProvider, modelList } from './openai-chat.ts';
 
 export const generateJson = chatProvider({
   name: 'Mistral',

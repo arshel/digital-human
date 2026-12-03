@@ -110,7 +110,11 @@ it('onzeker, een fout, of een onderwerp dat wel in een bericht staat: geen "geen
   for (const decision of [{ soort: 'onzeker' }, { fout: 'id niet in de lijst' }, { soort: 'geen_match', onderwerp: 'Oekraïne' }] as const) {
     const r = await ask('haarlem', fake(decision as Beslissing));
     assert.doesNotMatch(r.answer.spoken, /geen nieuws/, JSON.stringify(decision));
-    assert.equal(r.article.id, 'haarlem');
+    // Een gemist bericht over het onderwerp: sinds 17 november 2026 dat bericht, niet het bericht in beeld.
+    const missed = 'soort' in decision && decision.soort === 'geen_match';
+    assert.equal(r.switchedFrom, missed ? 'haarlem' : null);
+    if (missed) assert.notEqual(r.article.id, 'haarlem');
+    else assert.equal(r.article.id, 'haarlem');
   }
 });
 

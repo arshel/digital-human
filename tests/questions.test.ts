@@ -161,8 +161,16 @@ describe('een vraag beantwoorden na de beslissing', () => {
     assert.deepEqual(r.answer.attempts, ['beslissing'], 'de pogingen van de beslissing tellen mee');
   });
 
-  it('"geen nieuws", maar het onderwerp staat wel in een bericht: dan niet stellig, maar uit dit bericht', async () => {
+  it('"geen nieuws", maar het onderwerp staat wel in een ander bericht: dan dat bericht', async () => {
     const r = await ask({ soort: 'geen_match', onderwerp: 'Oekraïne' });
+    assert.equal(r.article.id, 'oekraine');
+    assert.equal(r.switchedFrom, 'boetes');
+    assert.match(r.answer.spoken, /^Dat gaat over buitenlands nieuws van vandaag\. Antwoord uit oekraine\.$/);
+    assert.equal(r.decision, 'geen_match');
+  });
+
+  it('"geen nieuws", maar het onderwerp staat in het bericht in beeld: uit dit bericht', async () => {
+    const r = await ask({ soort: 'geen_match', onderwerp: 'Brontekst' });
     assert.equal(r.answer.spoken, 'Antwoord uit boetes.');
     assert.equal(r.decision, 'onzeker');
   });

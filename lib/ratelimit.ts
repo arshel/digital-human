@@ -6,8 +6,18 @@
 const WINDOW_MS = 60_000;
 const buckets = new Map<string, Map<string, number[]>>();
 
+// Het IP-adres van de bezoeker. Op Vercel zet het platform x-forwarded-for zelf; lokaal kan een
+// client het verzinnen. Wat echt geld kost, heeft daarom ook een totaallimiet (limitedTotal).
 export function rateLimited(req: Request, bucket: string, max: number) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'lokaal';
+  return limited(bucket, req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'lokaal', max);
+}
+
+// Voor alle bezoekers samen (per serverinstantie).
+export function limitedTotal(bucket: string, max: number) {
+  return limited(bucket, 'alle', max);
+}
+
+function limited(bucket: string, ip: string, max: number) {
   const hits = buckets.get(bucket) ?? new Map<string, number[]>();
   buckets.set(bucket, hits);
 

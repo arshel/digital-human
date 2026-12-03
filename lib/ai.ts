@@ -1,9 +1,13 @@
 import type { NewsArticle } from './articles';
-import { fallbackExplanation } from './fallback';
-import * as gemini from './gemini';
-import * as groq from './groq';
-import * as mistral from './mistral';
-import * as openai from './openai';
+import { citedSources, type BackgroundSource } from './background.ts';
+import { DeadlineError, MIN_CALL_MS, newBudget, type Budget } from './budget.ts';
+import { readyIn } from './cooldown.ts';
+import { fallbackExplanation } from './fallback.ts';
+import * as gemini from './gemini.ts';
+import * as groq from './groq.ts';
+import * as mistral from './mistral.ts';
+import { modelQueue, type Priority } from './modelqueue.ts';
+import * as openai from './openai.ts';
 import {
   buildClassifyPrompt,
   buildOverviewPrompt,
@@ -14,10 +18,10 @@ import {
   SYSTEM,
   type Action,
   type Previous,
-} from './prompt';
-import { clock, parseBeslissing, sentence, type Candidate, type Classification, type Period } from './questions';
-import { cleanSpoken } from './spoken';
-import { pickHardWords, type HardWord } from './words';
+} from './prompt.ts';
+import { clock, parseBeslissing, sentence, type Candidate, type Classification, type Period } from './questions.ts';
+import { cleanSpoken } from './spoken.ts';
+import { pickHardWords, type HardWord } from './words.ts';
 
 // De AI-service. De rest van de app roept alleen generateExplanation() aan en weet niet welk
 // model erachter zit. Het antwoord hoort altijd bij precies één bericht: dat kiest de server,
@@ -32,6 +36,9 @@ export type Explanation = {
   attempts: gemini.Attempt[];
   // Moeilijke woorden in `spoken`, met uitleg (zie lib/words.ts). Leeg bij de terugval.
   words: HardWord[];
+  // De achtergrondbronnen die het antwoord gebruikte (lib/background.ts): alleen echt opgehaalde
+  // artikelen, gekozen op het nummer dat het model noemt. Meestal leeg.
+  sources: BackgroundSource[];
 };
 
 // Op volgorde: OpenAI, Groq, Mistral, Gemini, maar alleen die met een sleutel in .env.local. Faalt de
@@ -40,6 +47,13 @@ const PROVIDERS = { openai, groq, mistral, gemini };
 const KEYS = { openai: 'OPENAI_API_KEY', groq: 'GROQ_API_KEY', mistral: 'MISTRAL_API_KEY', gemini: 'GEMINI_API_KEY' } as const;
 type Provider = keyof typeof PROVIDERS;
 
+// De naam van de aanbieder voor in de privacytekst op de pagina: altijd die van het eerste model
+// dat echt wordt geprobeerd, zodat de tekst klopt met de instellingen.
+const PROVIDER_NAMES: Record<Provider, string> = { openai: 'OpenAI', groq: 'Groq', mistral: 'Mistral', gemini: 'Google Gemini' };
+export function aiProviderName(): string {
+  return PROVIDER_NAMES[aiProviders()[0]];
+}
+
 export function aiProviders(): Provider[] {
   const order = (process.env.AI_PROVIDERS || 'openai,groq,mistral,gemini').split(',').map((p) => p.trim());
   const usable = order.filter((p): p is Provider => p in PROVIDERS && !!process.env[KEYS[p as Provider]]);
@@ -47,16 +61,63 @@ export function aiProviders(): Provider[] {
   return usable.length ? usable : ['gemini'];
 }
 
+// Het model dat de basisuitleg maakt: het eerste van de eerste aanbieder. De voorbereiding wacht tot
+// dat model niet in de wacht staat (lib/modelqueue.ts): een basisuitleg van een reservemodel zou
+// iedereen te horen krijgen.
+function primaryModel() {
+  const name = aiProviders()[0];
+  return `${name}/${PROVIDERS[name].generateJson.models[0]}`;
+}
+
+// Eén stap met het taalmodel (beslissing, antwoord, overzicht): via de wachtrij, en binnen het
+// tijdsbudget van de vraag. Zonder budget (de basisuitleg, die meerdere gebruikers kunnen delen)
+// een eigen budget vanaf het moment dat de stap echt begint, niet vanaf het wachten in de rij.
 async function generateJson(system: string, messages: gemini.Message[], attempts: gemini.Attempt[], options: gemini.GenerateOptions = {}) {
-  const errors: string[] = [];
-  for (const name of aiProviders()) {
-    try {
-      return await PROVIDERS[name].generateJson(system, messages, attempts, options);
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
-    }
+  const { budget } = options;
+  return modelQueue()
+    .run(
+      async () => {
+        const step = { ...options, budget: budget ?? newBudget() };
+        const errors: string[] = [];
+        for (const name of aiProviders()) {
+          gemini.stopIfAborted(options.signal);
+          if (step.budget.deadline - (options.reserveMs ?? 0) - Date.now() < MIN_CALL_MS) throw new DeadlineError();
+          try {
+            return await PROVIDERS[name].generateJson(system, messages, attempts, step);
+          } catch (err) {
+            gemini.stopIfAborted(options.signal);
+            if (err instanceof DeadlineError) throw err;
+            errors.push(err instanceof Error ? err.message : String(err));
+          }
+        }
+        throw new Error(errors.join('\n'));
+      },
+      {
+        priority: options.priority,
+        signal: options.signal,
+        deadline: budget ? budget.deadline - (options.reserveMs ?? 0) : Infinity,
+        ready: () => readyIn(primaryModel()),
+        onWait: (ms) => {
+          if (budget) budget.queueMs += ms;
+        },
+      },
+    )
+    .catch((err) => {
+      if (err instanceof DeadlineError && budget) budget.hit = true;
+      throw err;
+    });
+}
+
+// Het JSON-antwoord van het model. Bij een fout nooit de tekst zelf in de melding: die kan de vraag
+// of persoonlijke gegevens herhalen, en foutmeldingen komen in de serverlog.
+function parseAnswer(text: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+    // hieronder
   }
-  throw new Error(errors.join('\n'));
+  throw new Error(`geen geldig JSON-object (${text.length} tekens)`);
 }
 
 export async function generateExplanation({
@@ -64,12 +125,24 @@ export async function generateExplanation({
   action,
   previous,
   question,
+  sources = [],
   simulateFailure = false,
+  signal,
+  budget,
+  priority,
 }: {
   article: NewsArticle;
   action: Action;
   previous: Previous[];
   question?: string;
+  // Achtergrond die in dit gesprek is opgezocht (lib/background.ts).
+  sources?: BackgroundSource[];
+  // De gebruiker koos intussen iets anders: stoppen, geen terugval.
+  signal?: AbortSignal;
+  // Het tijdsbudget van de hele vraag (lib/budget.ts). Is het op, dan de terugval.
+  budget?: Budget;
+  // Voorrang in de wachtrij: 'prep' voor het klaarzetten van een basisuitleg (lib/corecache.ts).
+  priority?: Priority | (() => Priority);
   // Alleen in ontwikkelmodus: test de terugval zonder Gemini echt te laten falen.
   simulateFailure?: boolean;
 }): Promise<Explanation> {
@@ -78,15 +151,17 @@ export async function generateExplanation({
     if (simulateFailure) throw new Error('gesimuleerde Gemini-fout (ontwikkelmodus)');
     const { text, model } = await generateJson(
       SYSTEM,
-      [{ role: 'user', content: buildPrompt(article, action, previous, question) }],
+      [{ role: 'user', content: buildPrompt(article, action, previous, question, sources) }],
       attempts,
+      { signal, budget, priority },
     );
-    const parsed = JSON.parse(text);
+    const parsed = parseAnswer(text);
     const spoken = typeof parsed.spoken === 'string' ? cleanSpoken(parsed.spoken) : '';
-    if (!spoken) throw new Error(`Onbruikbaar antwoord: ${text.slice(0, 200)}`);
+    if (!spoken) throw new Error('onbruikbaar antwoord: geen "spoken"');
     const words = pickHardWords(parsed.woorden, spoken, cleanSpoken);
-    return { spoken, mode: 'ai', model, promptVersion: PROMPT_VERSION, attempts, words };
+    return { spoken, mode: 'ai', model, promptVersion: PROMPT_VERSION, attempts, words, sources: citedSources(parsed.bronnen, sources) };
   } catch (err) {
+    gemini.stopIfAborted(signal);
     console.error('[ai] taalmodel niet gebruikt, terugval op regels:', err instanceof Error ? err.message : err);
     return {
       spoken: cleanSpoken(fallbackExplanation(article, action, question)),
@@ -95,6 +170,7 @@ export async function generateExplanation({
       promptVersion: PROMPT_VERSION,
       attempts,
       words: [],
+      sources: [],
     };
   }
 }
@@ -110,19 +186,22 @@ export async function classifyQuestion(
   previous: Previous[],
   list: Candidate[],
   question: string,
+  sources: BackgroundSource[] = [],
   now = Date.now(),
+  { signal, budget, reserveMs }: Pick<gemini.GenerateOptions, 'signal' | 'budget' | 'reserveMs'> = {},
 ): Promise<{ result: Classification; attempts: gemini.Attempt[] }> {
   const attempts: gemini.Attempt[] = [];
   const nowLabel = new Date(now).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', dateStyle: 'full', timeStyle: 'short' });
   try {
     const { text } = await generateJson(
       CLASSIFY_SYSTEM,
-      [{ role: 'user', content: buildClassifyPrompt(current, previous, list, question, nowLabel) }],
+      [{ role: 'user', content: buildClassifyPrompt(current, previous, list, question, nowLabel, sources) }],
       attempts,
-      { prefer: CLASSIFY_MODELS, temperature: 0 },
+      { prefer: CLASSIFY_MODELS, temperature: 0, signal, budget, reserveMs },
     );
-    return { result: parseBeslissing(text, new Set(list.map((c) => c.id))), attempts };
+    return { result: parseBeslissing(text, new Set(list.map((c) => c.id)), sources.length), attempts };
   } catch (err) {
+    gemini.stopIfAborted(signal);
     return { result: { fout: err instanceof Error ? err.message : String(err) }, attempts };
   }
 }
@@ -131,13 +210,18 @@ export async function classifyQuestion(
 // volledig antwoord, dus geen terugvalmelding in beeld. model null laat in het testlog zien dat er
 // geen taalmodel aan te pas kwam.
 export function fixedAnswer(spoken: string): Explanation {
-  return { spoken: cleanSpoken(spoken), mode: 'ai', model: null, promptVersion: PROMPT_VERSION, attempts: [], words: [] };
+  return { spoken: cleanSpoken(spoken), mode: 'ai', model: null, promptVersion: PROMPT_VERSION, attempts: [], words: [], sources: [] };
 }
 
 // Een kort overzicht van berichten, voor een algemene vraag als "Wat gebeurde er vandaag?"
 // (lib/questions.ts kiest de berichten). Alleen uit titels en het begin van de tekst. Lukt het
 // taalmodel niet, dan de titels zelf: die komen letterlijk uit de bron.
-export async function generateOverview(stories: NewsArticle[], question: string, period?: Period): Promise<Explanation> {
+export async function generateOverview(
+  stories: NewsArticle[],
+  question: string,
+  period?: Period,
+  { signal, budget }: Pick<gemini.GenerateOptions, 'signal' | 'budget'> = {},
+): Promise<Explanation> {
   const foreign = stories.length > 0 && stories.every((a) => a.region === 'buitenland');
   const attempts: gemini.Attempt[] = [];
   const list = stories.map((a) => ({
@@ -147,12 +231,16 @@ export async function generateOverview(stories: NewsArticle[], question: string,
     time: period ? clock(a.published) : undefined,
   }));
   try {
-    const { text, model } = await generateJson(OVERVIEW_SYSTEM, [{ role: 'user', content: buildOverviewPrompt(list, question, period, foreign) }], attempts);
-    const parsed = JSON.parse(text);
+    const { text, model } = await generateJson(OVERVIEW_SYSTEM, [{ role: 'user', content: buildOverviewPrompt(list, question, period, foreign) }], attempts, {
+      signal,
+      budget,
+    });
+    const parsed = parseAnswer(text);
     const spoken = typeof parsed.spoken === 'string' ? cleanSpoken(parsed.spoken) : '';
-    if (!spoken) throw new Error(`Onbruikbaar overzicht: ${text.slice(0, 200)}`);
-    return { spoken, mode: 'ai', model, promptVersion: PROMPT_VERSION, attempts, words: pickHardWords(parsed.woorden, spoken, cleanSpoken) };
+    if (!spoken) throw new Error('onbruikbaar overzicht: geen "spoken"');
+    return { spoken, mode: 'ai', model, promptVersion: PROMPT_VERSION, attempts, words: pickHardWords(parsed.woorden, spoken, cleanSpoken), sources: [] };
   } catch (err) {
+    gemini.stopIfAborted(signal);
     console.error('[ai] overzicht zonder taalmodel:', err instanceof Error ? err.message : err);
     return {
       spoken: cleanSpoken(fallbackOverview(stories, period, foreign)),
@@ -161,6 +249,7 @@ export async function generateOverview(stories: NewsArticle[], question: string,
       promptVersion: PROMPT_VERSION,
       attempts,
       words: [],
+      sources: [],
     };
   }
 }
