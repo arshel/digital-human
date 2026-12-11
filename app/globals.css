@@ -1562,6 +1562,10 @@ html:has(dialog[open]) {
   justify-content: center;
   min-height: 2.75rem;
 }
+/* "Spreek je vraag in" onder "Vraag Nova" (of onder het vraagvak op de telefoon). */
+.question-card > .btn {
+  margin-top: 0.6rem;
+}
 .question-privacy {
   margin-top: 0.6rem;
   font-size: 0.6875rem;
