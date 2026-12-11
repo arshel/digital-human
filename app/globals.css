@@ -1569,6 +1569,7 @@ html:has(dialog[open]) {
 .question-privacy {
   margin-top: 0.6rem;
   font-size: 0.6875rem;
+  font-weight: 600;
   color: #4a5d7c;
 }
 .question-launcher,
