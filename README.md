@@ -68,6 +68,8 @@ app/page.tsx                   state, bediening, panelen, ontwikkelpaneel
 components/presenter/          gesimuleerde en Anam-presentator achter één interface
 public/anam/                   beeld en wachtvideo van de avatar
 tests/                         node --test
+app/tiktok, app/api/tiktok     tijdelijke opnamepagina voor TikTok-video's (alleen npm run dev)
+lib/tiktok.ts, components/tiktok/  script, timing op de stem en opmaak van de video
 ```
 
 ## Hoe een antwoord ontstaat
@@ -118,6 +120,24 @@ Gecontroleerd in oktober 2026, in anam.ai/docs en in de typen van `@anam-ai/js-s
 ### Kosten
 
 Anam rekent per minuut sessie. In de ontwikkelmodus wordt Anam niet aangeroepen; de echte stream start pas na **Start**. Een openbare deployment kan door iedereen met de link minuten verbruiken: zet er bescherming op (Vercel Authentication) of houd de link voor jezelf.
+
+## TikTok-video (tijdelijk)
+
+Voor één of twee video's voor sociale media: Nova presenteert drie berichten in ongeveer 60 seconden, verticaal (1080 × 1920, MP4). Alleen in de ontwikkelserver: `npm run dev` en open **/tiktok**. Het interactieve prototype op `/` verandert niet; de systeemprompt ook niet.
+
+**Nodig in `.env.local`:** een taalmodelsleutel (zoals voor het prototype), `ANAM_API_KEY`, `ANAM_VOICE_ID`, en `NOVA_GREENSCREEN=aan` met een greenscreen-avatar (`ANAM_GREENSCREEN_AVATAR_ID` of `NOVA_GREENSCREEN_VARIANTS`; kies er een met `NOVA_TIKTOK_VARIANT=colbert-frontaal`). Voor het nieuws van vandaag: `NEWS_MODE=live`. Daarnaast [FFmpeg](https://ffmpeg.org) op je computer (`brew install ffmpeg`, `winget install ffmpeg`), en Chrome.
+
+**Zo maak je een video**
+
+1. **Berichten en script.** Vink drie berichten aan (standaard de drie van de opening) en klik **Script maken**. Het script komt van hetzelfde taalmodel met dezelfde `SYSTEM`-prompt; alleen voor de video komt er een tijdelijk blok achter (`VIDEO_RULES` in [lib/tiktok.ts](lib/tiktok.ts)): eerst een kort overzicht, dan elk bericht apart, geen vragen aan de kijker, ongeveer 60 seconden, een korte afsluiting. Titels, bron, datum en link komen uit onze gegevens, niet uit het model. Controleer de tekst op de pagina. Aanpassen: bewerk `public/tiktok/script.json` en klik **Vernieuwen**.
+2. **Nova opnemen.** **Anam maakt de video** laat Anam zelf een MP4 maken van Nova die het script uitspreekt (Avatar Videos API: dezelfde avatar en stem, greenscreen, staand 768 × 1152). Dat is de eerste keus: geen browseropname, geen haperende verbinding. Geeft Anam een 403 (je abonnement of sleutel heeft geen avatar-video's), gebruik dan **Live opnemen (terugval)**: een gewone Anam-sessie met de bestaande `AnamPresenter`, waarvan de pagina het beeld en geluid opneemt. Met **Eigen bestand** kun je ook een greenscreenopname van Nova gebruiken die je al hebt. Beide Anam-knoppen kosten Anam-tegoed; nog een keer klikken met dezelfde tekst start bij **Anam maakt de video** geen tweede video.
+3. **Video.** De pagina meet op de audio van de opname wanneer elke zin begint (de stem pauzeert na elke zin). Daarop lopen de ondertiteling, de actieve nieuwskaart en de wissel van de afbeelding. **Afspelen** toont het resultaat. **Exporteren als MP4** speelt het één keer af en neemt het beeld op; laat dat tabblad in beeld. De MP4 staat daarna in `tiktok-export/` (H.264/AAC, 1080 × 1920, 30 fps). De ruwe opname staat ernaast.
+
+**Beeldrechten.** De afbeeldingen komen uit de NOS-feed. Die zijn meestal van persbureaus (ANP, Reuters) en mogen niet zomaar op TikTok. Vervang ze daarom door beeld dat wel mag (eigen foto's, of rechtenvrij beeld zoals Pexels of Unsplash). Zet het bestand in `public/tiktok/`, zet het pad in `image`, de maker in `imageCredit` en `imageCleared` op `true`. De pagina waarschuwt zolang dat niet zo is. Gebruik geen afbeelding van een andere site (`https://…`): dan blokkeert de browser de opname.
+
+**Opmaak.** Naar de ontwerpafbeelding van het team; de beelden tekent [components/tiktok/frame.ts](components/tiktok/frame.ts) in een canvas. Bovenin staan "Nova" en het label "Jouw AI-nieuwspresentator" (altijd in beeld) en drie fotokaarten; de actieve kaart krijgt een gloeiende rand. Daaronder de nieuwsfoto, groot en over de volle breedte in 16:9, zodat er niets van afvalt. Nova staat er linksvoor, vrijstaand via de bestaande greenscreen-renderer. Onderin "Nova legt het uit", de ondertiteling in grote witte letters met een lichtblauwe streep, en bron en datum. Bij de afsluiting verschijnt een eindkaart met de website (`NOVA_WEBSITE`). Is die ingesteld, dan verwijst Nova er in een nieuw script ook naar, zonder het adres uit te spreken. Uit het ontwerp weggelaten: statusbalk, zoeken, navigatie en de knoppen rechts, want die levert TikTok zelf. De pictogrammen op de kaarten zijn nummers. Tekst en kaarten blijven buiten de randen waar TikTok eigen knoppen en tekst neerlegt (`SAFE`). Maten en kleuren staan bovenin dat bestand.
+
+**Wat het niet doet:** geen automatische publicatie, geen dagelijkse run, geen database. `public/tiktok/` en `tiktok-export/` staan in `.gitignore`.
 
 ## Taal en journalistiek
 

@@ -142,6 +142,15 @@ describe('AnamPresenter', () => {
     assert.equal(t.states.at(-1), 'ready');
   });
 
+  it('ernstig nieuws: de cue gaat vóór de tekst, ook bij opnieuw; gewoon nieuws zonder cue', async () => {
+    await t.presenter.speak(LINES, 0, 1, true);
+    assert.equal(t.calls.chunks.at(-1)?.text, `[concerned] ${LINES.join(' ')}`);
+    await t.presenter.replay();
+    assert.equal(t.calls.chunks.at(-1)?.text, `[concerned] ${LINES.join(' ')}`);
+    await t.presenter.speak(['Gewoon bericht.'], 0, 2);
+    assert.equal(t.calls.chunks.at(-1)?.text, 'Gewoon bericht.');
+  });
+
   it('de zin in beeld volgt wat Anam al heeft uitgesproken', async () => {
     await t.presenter.speak(LINES);
     t.say('Eerste zin');

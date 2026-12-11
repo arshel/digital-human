@@ -4,7 +4,7 @@ import type { BackgroundSource } from './background';
 // De systeemprompt van Nova, op één plek. Alleen server-side. Verander je hier iets aan de
 // inhoud, verhoog dan PROMPT_VERSION: elk antwoord en het testlog dragen die versie, zodat je
 // achteraf weet op welke regels een antwoord was gebaseerd.
-export const PROMPT_VERSION = '2026-11-17.4';
+export const PROMPT_VERSION = '2026-12-09.1';
 
 // Lengte van de basisuitleg in woorden. Een instelbaar startpunt voor het prototype, geen
 // onderzoeksuitkomst en geen harde grens. Aanpassen met NOVA_CORE_WORDS=35-50.
@@ -118,11 +118,12 @@ Veiligheid
 ${HARD_WORDS}
 
 Antwoordformaat
-- Geef alleen één geldig JSON-object terug: {"spoken":"...","woorden":[{"woord":"...","uitleg":"..."}],"bronnen":[1]}
+- Geef alleen één geldig JSON-object terug: {"spoken":"...","woorden":[{"woord":"...","uitleg":"..."}],"bronnen":[1],"toon":"gewoon"}
 - In "spoken" staat alleen tekst die hardop wordt uitgesproken.
 - Dus geen markdown, opsommingstekens, emoji, technische labels, internetadressen, bronnummers of regieaanwijzingen zoals [pauze] of (lacht).
 - In "woorden" staan de moeilijke woorden met hun uitleg, of een lege lijst.
-- In "bronnen" staan de nummers van de achtergrondbronnen die je echt gebruikte, of een lege lijst.`;
+- In "bronnen" staan de nummers van de achtergrondbronnen die je echt gebruikte, of een lege lijst.
+- In "toon" staat "ernstig" als het bericht gaat over leed of zorgen van mensen. Bijvoorbeeld armoede, dakloosheid, geweld, misdaad met slachtoffers, oorlog, rampen, ziekte of overlijden. Anders staat er "gewoon".`;
 
 // De beslissing bij een vraag (lib/questions.ts): wat voor vraag is dit? Het model beantwoordt de
 // vraag niet en schrijft geen tekst om uit te spreken. De code controleert de JSON streng.

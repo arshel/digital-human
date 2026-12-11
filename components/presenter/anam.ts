@@ -1,3 +1,4 @@
+import { SERIOUS_CUE } from '../../lib/direction.ts';
 import { speechSpeed } from './speech-speed.ts';
 import type { AnamClient, MessageStreamEvent } from '@anam-ai/js-sdk';
 import type { Presenter, PresenterEvents, Timing, TimingStep } from './types.ts';
@@ -89,7 +90,8 @@ export function connectMessage(err: unknown): string {
   return err instanceof Error && err.message.startsWith('De ') ? err.message : 'Verbinding mislukt. Probeer opnieuw.';
 }
 
-const defaultDeps = (): AnamDeps => ({
+// Ook gebruikt door de TikTok-opname (app/tiktok), met een eigen sessieroute.
+export const defaultDeps = (): AnamDeps => ({
   loadSdk: () => import('@anam-ai/js-sdk'),
   fetch: (...args) => fetch(...args),
   now: () => performance.now(),
@@ -156,6 +158,7 @@ export class AnamPresenter implements Presenter {
   private connection = 0;
 
   private lines: string[] = [];
+  private serious = false; // ernstig nieuws: ook bij verder en opnieuw
   private from = 0;
   private position = 0; // zin waar verder moet na een pauze
   private generation = 0;
@@ -299,7 +302,7 @@ export class AnamPresenter implements Presenter {
     this.events.onTiming?.({ step, at: this.deps.now(), ...extra });
   }
 
-  async speak(sentences: string[], from = 0, cycle?: number) {
+  async speak(sentences: string[], from = 0, cycle?: number, serious = false) {
     this.stopTalking();
     const generation = ++this.generation;
     const valid = () => generation === this.generation;
@@ -311,6 +314,7 @@ export class AnamPresenter implements Presenter {
     this.message = null;
     this.cycle = cycle;
     this.lines = sentences;
+    this.serious = serious;
     this.from = from;
     this.position = from;
     this.paused = false;
@@ -320,7 +324,8 @@ export class AnamPresenter implements Presenter {
     this.mark('speak-sent', { cycle });
     try {
       const stream = client.createTalkMessageStream(fragment);
-      await stream.streamMessageChunk(sentences.slice(from).join(' '), true);
+      const text = sentences.slice(from).join(' ');
+      await stream.streamMessageChunk(serious ? `${SERIOUS_CUE} ${text}` : text, true);
       if (valid()) this.mark('speak-accepted', { cycle });
     } catch (err) {
       console.error('[anam] spreken mislukt:', err);
@@ -472,13 +477,13 @@ export class AnamPresenter implements Presenter {
 
   async resume() {
     if (!this.paused) return;
-    await this.speak(this.lines, this.position);
+    await this.speak(this.lines, this.position, undefined, this.serious);
   }
 
   // Anam opnieuw laten uitspreken: geen opname nodig, en goedkoop genoeg.
   async replay() {
     if (!this.lines.length) return;
-    await this.speak(this.lines, 0);
+    await this.speak(this.lines, 0, undefined, this.serious);
   }
 
   stop() {

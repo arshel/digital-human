@@ -1,5 +1,6 @@
 import { speechSpeed } from '@/components/presenter/speech-speed';
 import { AVATAR_MODE } from '@/lib/config';
+import { directorNotes } from '@/lib/direction';
 import { sessionAvatarId, sessionVideoSize } from '@/lib/greenscreen';
 import { rateLimited, tooMany } from '@/lib/ratelimit';
 
@@ -48,6 +49,8 @@ export async function POST(req: Request) {
         languageCode: 'nl',
         // Vangnet tegen een vergeten tabblad: een sessie stopt na 15 minuten.
         maxSessionLengthSeconds: 900,
+        // Neutraal en rustig in beeld, ook tijdens stiltes (lib/direction.ts).
+        directorNotes: directorNotes(process.env),
       },
       ...(video ? { sessionOptions: { videoWidth: video.width, videoHeight: video.height } } : {}),
     }),

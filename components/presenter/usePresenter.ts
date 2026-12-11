@@ -119,7 +119,7 @@ export function usePresenter(
     // Gelezen tijdens het renderen; elke statuswijziging rendert opnieuw.
     canResume: engine.current?.canResume ?? false,
     connect: () => get()?.connect() ?? Promise.resolve(false),
-    speak: (sentences: string[], cycle?: number, from = 0) => get()?.speak(sentences, from, cycle) ?? Promise.resolve(),
+    speak: (sentences: string[], cycle?: number, from = 0, serious = false) => get()?.speak(sentences, from, cycle, serious) ?? Promise.resolve(),
     pause: () => get()?.pause(),
     resume: () => get()?.resume(),
     replay: () => get()?.replay(),

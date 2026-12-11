@@ -1,5 +1,5 @@
 import demoArticles from '@/data/articles.json';
-import { feedImage, feedUrls, foreignFeedUrls, mergeFeeds, type Region } from './feeds';
+import { feedHasVideo, feedImage, feedUrls, foreignFeedUrls, mergeFeeds, type Region } from './feeds';
 import { cachedRead, keepFeeds, type CacheStore, type Kept, type Served } from './newscache.ts';
 
 export type Article = {
@@ -14,6 +14,8 @@ export type Article = {
   image: string | null;
   // Nederlands nieuws, of buitenlands nieuws (alleen voor vragen, zie lib/feeds.ts).
   region: Region;
+  // Er hoort een NOS-video bij (de videofeed); de stream zoekt lib/video.ts op.
+  video?: boolean;
 };
 
 // `served`: of de lijst vers was, oud maar bruikbaar (verversing op de achtergrond), of dat de
@@ -115,6 +117,7 @@ export function parseFeed(xml: string, source: string, region: Region = 'nl'): A
       body,
       image: feedImage(item),
       region,
+      video: feedHasVideo(item),
     }];
   });
 }

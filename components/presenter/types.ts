@@ -71,8 +71,8 @@ export interface Presenter {
   // (verborgen tabblad, afsluiten). Een fout gooit.
   connect(): Promise<boolean>;
   // Spreek deze zinnen uit, vanaf zin `from`. Een nieuw fragment stopt het vorige. `cycle` is
-  // alleen voor de metingen.
-  speak(sentences: string[], from?: number, cycle?: number): Promise<void>;
+  // alleen voor de metingen. `serious`: ernstig nieuws, Nova kijkt bezorgd (lib/direction.ts).
+  speak(sentences: string[], from?: number, cycle?: number, serious?: boolean): Promise<void>;
   setSpeechSpeed(value: number): Promise<void>;
   pause(): void;
   resume(): Promise<void>;

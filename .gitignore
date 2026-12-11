@@ -8,3 +8,6 @@ logs/
 
 # Automatische lokale Codex-reviews, geen broncode
 .codex-review/
+
+public/tiktok/
+tiktok-export/

@@ -39,6 +39,9 @@ export type Explanation = {
   // De achtergrondbronnen die het antwoord gebruikte (lib/background.ts): alleen echt opgehaalde
   // artikelen, gekozen op het nummer dat het model noemt. Meestal leeg.
   sources: BackgroundSource[];
+  // Ernstig nieuws: Nova kijkt dan bezorgd in plaats van neutraal (lib/direction.ts). Alleen als het
+  // taalmodel dat zegt; de terugval en vaste antwoorden blijven neutraal.
+  serious?: boolean;
 };
 
 // Op volgorde: OpenAI, Groq, Mistral, Gemini, maar alleen die met een sleutel in .env.local. Faalt de
@@ -72,7 +75,8 @@ function primaryModel() {
 // Eén stap met het taalmodel (beslissing, antwoord, overzicht): via de wachtrij, en binnen het
 // tijdsbudget van de vraag. Zonder budget (de basisuitleg, die meerdere gebruikers kunnen delen)
 // een eigen budget vanaf het moment dat de stap echt begint, niet vanaf het wachten in de rij.
-async function generateJson(system: string, messages: gemini.Message[], attempts: gemini.Attempt[], options: gemini.GenerateOptions = {}) {
+// Ook gebruikt door lib/tiktok.ts (het script voor een TikTok-video).
+export async function generateJson(system: string, messages: gemini.Message[], attempts: gemini.Attempt[], options: gemini.GenerateOptions = {}) {
   const { budget } = options;
   return modelQueue()
     .run(
@@ -159,7 +163,16 @@ export async function generateExplanation({
     const spoken = typeof parsed.spoken === 'string' ? cleanSpoken(parsed.spoken) : '';
     if (!spoken) throw new Error('onbruikbaar antwoord: geen "spoken"');
     const words = pickHardWords(parsed.woorden, spoken, cleanSpoken);
-    return { spoken, mode: 'ai', model, promptVersion: PROMPT_VERSION, attempts, words, sources: citedSources(parsed.bronnen, sources) };
+    return {
+      spoken,
+      mode: 'ai',
+      model,
+      promptVersion: PROMPT_VERSION,
+      attempts,
+      words,
+      sources: citedSources(parsed.bronnen, sources),
+      serious: parsed.toon === 'ernstig',
+    };
   } catch (err) {
     gemini.stopIfAborted(signal);
     console.error('[ai] taalmodel niet gebruikt, terugval op regels:', err instanceof Error ? err.message : err);

@@ -271,6 +271,8 @@ export async function POST(req: Request) {
       mode: answer.mode,
       spoken: answer.spoken,
       words: answer.words,
+      // Ernstig nieuws: Nova kijkt bezorgd (lib/direction.ts).
+      serious: answer.serious === true,
       // De achtergrond die het antwoord gebruikte, om te tonen (titel, adres, datums).
       cited: answer.sources.map(sourceMeta),
       // Alle achtergrond in dit gesprek, ondertekend: de pagina stuurt die bij de volgende vraag mee.

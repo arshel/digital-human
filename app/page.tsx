@@ -44,6 +44,7 @@ import { readExplain } from "@/lib/explain-stream";
 import type { BackgroundSource, SourceMeta } from "@/lib/background";
 import type { ArticleMeta } from "@/lib/articles";
 import { linkWords, spokenExplanation, type HardWord, type Segment } from "@/lib/words";
+import { addHeard, firstUnheard, HEARD_KEY, parseHeard } from "@/lib/heard";
 import type { Action, Previous } from "@/lib/prompt";
 import { layoutVars, variantOrientation, VIDEO_SIZE, type GreenscreenConfig } from "@/lib/greenscreen";
 
@@ -78,6 +79,8 @@ type Fragment = {
   words: HardWord[];
   // Achtergrond van de NOS die dit antwoord gebruikte (lib/background.ts). Meestal leeg.
   cited: SourceMeta[];
+  // Ernstig nieuws: Nova kijkt bezorgd in plaats van neutraal (lib/direction.ts).
+  serious: boolean;
 };
 
 // Van wachtbeeld naar live beeld: kort overvloeien in plaats van een harde wissel.
@@ -115,6 +118,18 @@ const PREPARING: Record<Action, string> = {
 
 const CAPTIONS_KEY = "nova-captions";
 
+// Vóór Start: de server zet de basisuitleg klaar van het bericht waar Nova begint, het eerste dat
+// je nog niet hoorde (lib/heard.ts).
+function prepareUrl() {
+  let heard: string[] = [];
+  try {
+    heard = parseHeard(localStorage.getItem(HEARD_KEY));
+  } catch {
+    // Geen opslag: dan het eerste bericht.
+  }
+  return heard.length ? `/api/news?voorbereiden=1&gehoord=${heard.join(",")}` : "/api/news?voorbereiden=1";
+}
+
 function nlDate(iso: string | null) {
   if (!iso) return null;
   const date = new Date(iso);
@@ -140,8 +155,10 @@ export default function Page() {
   const [config, setConfig] = useState<Config | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Het bericht in beeld, op id: de lijst kan verversen terwijl Nova praat of een antwoord onderweg
-  // is, en dan verschuiven de posities. null: nog niets gekozen, dus het eerste bericht.
+  // is, en dan verschuiven de posities. null: nog niets gekozen, dus het eerste bericht dat je nog
+  // niet hoorde (bij live nieuws; zie lib/heard.ts).
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [heardIds, setHeardIds] = useState<string[]>([]);
   const [started, setStarted] = useState(false);
   const [fragment, setFragment] = useState<Fragment | null>(null);
   const [history, setHistory] = useState<Previous[]>([]);
@@ -248,7 +265,9 @@ export default function Page() {
   const realAvatar = config?.avatarMode === "anam";
 
   const articles = config?.articles ?? [];
-  const index = Math.max(0, articles.findIndex((a) => a.id === selectedId));
+  const selectedIndex = articles.findIndex((a) => a.id === selectedId);
+  const index =
+    selectedIndex >= 0 ? selectedIndex : config?.newsMode === "live" ? firstUnheard(articles, heardIds) : 0;
   const article = articles[index] ?? null;
   // Nederlands nieuws staat vooraan; daarachter buitenlands nieuws, alleen voor vragen (zie
   // lib/news.ts). "Volgend bericht" en de lijst gaan alleen over het Nederlandse deel.
@@ -266,7 +285,7 @@ export default function Page() {
   const loadConfig = useCallback(() => {
     setLoadFailed(false);
     // Vóór Start: de server zet de basisuitleg van het eerste bericht alvast klaar.
-    fetch("/api/news?voorbereiden=1")
+    fetch(prepareUrl())
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then(setConfig)
       .catch(() => setLoadFailed(true));
@@ -279,7 +298,7 @@ export default function Page() {
     const mine = ++refreshSeq.current;
     // Alleen vóór Start en zonder gekozen bericht is de basisuitleg van het eerste bericht nodig.
     const prepare = !shown.current.started && !shown.current.chosen;
-    const data = await fetch(prepare ? "/api/news?voorbereiden=1" : "/api/news")
+    const data = await fetch(prepare ? prepareUrl() : "/api/news")
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     if (mine !== refreshSeq.current) return shown.current.articles;
@@ -320,6 +339,7 @@ export default function Page() {
     try {
       if (localStorage.getItem(CAPTIONS_KEY) === "off") setCaptions(false);
       if (localStorage.getItem("nova-large-text") === "on") setLargeText(true);
+      setHeardIds(parseHeard(localStorage.getItem(HEARD_KEY)));
     } catch {
       // Geen opslag (privévenster): ondertiteling blijft aan.
     }
@@ -428,10 +448,12 @@ export default function Page() {
       const next: Fragment = {
         ...data,
         cited: data.cited ?? [],
+        serious: data.serious === true,
         action,
         sentences: splitSentences(data.spoken),
       };
       setHistory([...context, { action, spoken: data.spoken }].slice(-6));
+      rememberHeard(data.articleId);
       // De server bepaalt welke achtergrond er na dit antwoord in het gesprek is (leeg na een wissel).
       setBackground(data.sources ?? []);
       addTurn({
@@ -458,7 +480,7 @@ export default function Page() {
       } else {
         setFragment(next);
       }
-      if (avatar) await presenter.speak(next.sentences, mine);
+      if (avatar) await presenter.speak(next.sentences, mine, 0, next.serious);
     } catch (err) {
       if (controller.signal.aborted || mine !== seq.current) return;
       console.error("[explain]", err);
@@ -504,15 +526,29 @@ export default function Page() {
     if (!current.started || presenter.state !== "ready") return;
     endAside();
     if (current.resume && current.resume.fragment === fragment) {
-      presenter.speak(current.resume.fragment.sentences, undefined, current.resume.from);
+      presenter.speak(current.resume.fragment.sentences, undefined, current.resume.from, current.resume.fragment.serious);
     }
     // presenter is elke render een nieuw object; alleen de status telt.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presenter.state, fragment]);
 
+  // Een bericht waar Nova een antwoord over gaf. Ook uit de opslag, voor een ander tabblad.
+  function rememberHeard(id: string) {
+    let next = addHeard(heardIds, id);
+    try {
+      next = addHeard(parseHeard(localStorage.getItem(HEARD_KEY)), id);
+      localStorage.setItem(HEARD_KEY, next.join(","));
+    } catch {
+      // Niet bewaard: na verversen kan Nova met hetzelfde bericht beginnen.
+    }
+    setHeardIds(next);
+  }
+
   function start() {
     if (started || !article) return;
     setStarted(true);
+    // Vastzetten: het bericht wordt zo meteen "gehoord" en mag dan niet verspringen.
+    setSelectedId(article.id);
     explain(article, "core", undefined, [], []);
   }
 
@@ -678,7 +714,6 @@ export default function Page() {
     <div className="app">
       <header className="header">
         <p className="brand">
-          <span className="brand-name">Nova</span>
           <span className="brand-tagline">Nieuws in duidelijke taal</span>
         </p>
         <nav className="header-tools" aria-label="Instellingen">
@@ -713,6 +748,7 @@ export default function Page() {
                 image={stageImage}
                 publisher={backgroundPhoto ? "NOS" : (article?.publisher ?? null)}
                 focus={greenscreen.backgroundFocus}
+                videoId={article?.video && !backgroundPhoto ? article.id : null}
               />
             ) : (
               <PresenterBackdrop poster={config?.poster ?? null} />
