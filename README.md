@@ -75,7 +75,7 @@ lib/tiktok.ts, components/tiktok/  script, timing op de stem en opmaak van de vi
 ## Hoe een antwoord ontstaat
 
 1. De pagina vraagt `/api/news`: titels, bron, datum en versie van de berichten. Geen brontekst, geen stream.
-2. Na **Start** (of een knop, of een ingesproken vraag) stuurt de pagina `articleId`, `action` (`core`, `simpler`, `meaning`, `more`, `question`), eventueel de vraag, en de laatste uitleg bij **dit** bericht naar `/api/explain`.
+2. Na **Start** (of een knop, of een ingesproken vraag) stuurt de pagina `articleId`, `action` (`core`, `simpler`, `meaning`, `personal`, `more`, `question`), eventueel de vraag, en de laatste uitleg bij **dit** bericht naar `/api/explain`.
 3. De server zoekt het bericht op in de eigen gegevens. Het model kiest niet welk bericht het is, en bron, datum en link komen nooit uit het model.
 4. Het taalmodel (Qwen via Groq; Mistral of Gemini als reserve) krijgt de systeemprompt, de brontekst, de hulpnotities en de opdracht voor die knop, en geeft `{"spoken": "..."}` terug. De server haalt markdown, URL's, emoji en regieaanwijzingen weg.
 5. De pagina laat de presentator die tekst letterlijk uitspreken en toont dezelfde tekst als ondertiteling.

@@ -4,7 +4,7 @@ import type { BackgroundSource } from './background';
 // De systeemprompt van Nova, op één plek. Alleen server-side. Verander je hier iets aan de
 // inhoud, verhoog dan PROMPT_VERSION: elk antwoord en het testlog dragen die versie, zodat je
 // achteraf weet op welke regels een antwoord was gebaseerd.
-export const PROMPT_VERSION = '2026-12-09.1';
+export const PROMPT_VERSION = '2026-12-11.1';
 
 // Lengte van de basisuitleg in woorden. Een instelbaar startpunt voor het prototype, geen
 // onderzoeksuitkomst en geen harde grens. Aanpassen met NOVA_CORE_WORDS=35-50.
@@ -19,8 +19,8 @@ export function coreWords(setting?: string): [number, number] {
 }
 const [CORE_MIN, CORE_MAX] = coreWords(process.env.NOVA_CORE_WORDS);
 
-export type Action = 'core' | 'simpler' | 'meaning' | 'more' | 'question';
-export const ACTIONS: Action[] = ['core', 'simpler', 'meaning', 'more', 'question'];
+export type Action = 'core' | 'simpler' | 'meaning' | 'personal' | 'more' | 'question';
+export const ACTIONS: Action[] = ['core', 'simpler', 'meaning', 'personal', 'more', 'question'];
 
 // Eerdere uitleg bij hetzelfde bericht, zodat Nova niet herhaalt en "anders" echt anders is.
 export type Previous = { action: Action; spoken: string };
@@ -206,6 +206,11 @@ Gebruik ongeveer ${CORE_MIN} woorden.`,
 Kies zelf wat het meest nodig is om het bericht te snappen. Noem eerst welk begrip of gevolg je uitlegt.
 Zeg voor wie het geldt, als de bron dat zegt. Herhaal de hele kern niet.
 Algemene uitleg die niet uit de bron komt, begin je met "Ter uitleg:". Gebruik ongeveer 50 tot 80 woorden.`,
+  personal: `Leg uit wat dit bericht kan betekenen voor iemand die in Nederland woont. Spreek de gebruiker aan met "je".
+Noem gevolgen voor het dagelijks leven, zoals geld, werk, school, zorg, wonen of reizen, als de bron die noemt. Zeg voor wie het geldt en vanaf wanneer, als de bron dat zegt.
+Je weet niets over de situatie van de gebruiker. Doe daar geen aannames over. Zeg het met "als je", bijvoorbeeld: "Als je huurt, ...".
+Verandert er voor de meeste mensen niets, of zegt de bron er niets over? Zeg dat eerlijk in één zin. Zeg daarna kort waarom het bericht toch belangrijk is.
+Zeg niet wat iemand moet doen, tenzij de bron dat zegt. Algemene uitleg die niet uit de bron komt, begin je met "Ter uitleg:". Gebruik ongeveer 50 tot 80 woorden.`,
   more: `Geef extra achtergrond uit de brontekst die nog niet in de eerdere uitleg zat.
 Bijvoorbeeld: hoe het zo gekomen is, wie er wat van vindt, of welke cijfers erbij horen. Zeg steeds wie iets zegt.
 Herhaal de basisuitleg niet. Staat er geen extra informatie in de bron? Zeg dat eerlijk.
@@ -228,6 +233,7 @@ const LABELS: Record<Action, string> = {
   core: 'kern',
   simpler: 'makkelijker uitgelegd',
   meaning: 'wat betekent dit',
+  personal: 'wat betekent dit voor mij',
   more: 'meer achtergrond',
   question: 'antwoord op een vraag',
 };

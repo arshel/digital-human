@@ -3,7 +3,7 @@ import type { Action, Previous } from './prompt';
 // Validatie van POST /api/explain. De body is `unknown` tot hij bewezen goed is. Fout is fout:
 // één duidelijke melding, nooit een 500. Los van de route, zodat het testbaar is.
 
-const ACTIONS: Action[] = ['core', 'simpler', 'meaning', 'more', 'question'];
+const ACTIONS: Action[] = ['core', 'simpler', 'meaning', 'personal', 'more', 'question'];
 const MAX_ID = 100;
 const MAX_QUESTION = 300; // een korte eigen vraag, geen geplakt document
 const MAX_PREVIOUS = 6;

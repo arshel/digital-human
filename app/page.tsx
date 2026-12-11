@@ -28,6 +28,7 @@ import {
   CaptionsIcon,
   ExternalIcon,
   MeaningIcon,
+  PersonalIcon,
   MoreIcon,
   NextIcon,
   PauseIcon,
@@ -97,6 +98,7 @@ const TURN_LABELS: Partial<Record<Action, string>> = {
   core: "Kern",
   simpler: "Makkelijker uitgelegd",
   meaning: "Wat betekent dit?",
+  personal: "Wat betekent dit voor mij?",
   more: "Meer achtergrond",
 };
 type Simulate = "" | "gemini-error" | "server-error";
@@ -112,6 +114,7 @@ const PREPARING: Record<Action, string> = {
   core: "Nova maakt de uitleg klaar.",
   simpler: "Nova zoekt een makkelijkere uitleg.",
   meaning: "Nova zoekt uit wat het betekent.",
+  personal: "Nova zoekt uit wat het voor jou betekent.",
   more: "Nova zoekt meer achtergrond.",
   question: "Nova zoekt het antwoord op je vraag.",
 };
@@ -1102,6 +1105,15 @@ export default function Page() {
                   : "Volgend bericht"}
               </span>
             </button>
+            <button
+              type="button"
+              className="btn control-personal"
+              disabled={blocked}
+              onClick={() => action("personal")}
+            >
+              <PersonalIcon />
+              <span>Wat betekent dit voor mij?</span>
+            </button>
           </div>
           <div className="source-line">
             {article && (
@@ -1436,6 +1448,10 @@ export default function Page() {
             <p>
               <strong>Volgend bericht:</strong> Nova stopt en vertelt het
               volgende bericht.
+            </p>
+            <p>
+              <strong>Wat betekent dit voor mij?</strong> Nova vertelt wat het
+              bericht kan betekenen voor jouw dagelijks leven.
             </p>
             <p>
               <strong>Ondertiteling:</strong> de tekst van Nova staat in beeld,

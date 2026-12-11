@@ -97,6 +97,8 @@ function keywords(text: string) {
 
 // "Wat betekent dit?": zinnen die iets uitleggen of duiden.
 const EXPLAINS = /\b(betekent|betekenis|dat is|dit is|staat voor|gaat om|komt doordat|omdat|daardoor|daarom|volgens)\b/i;
+// "Wat betekent dit voor mij?": zinnen over gevolgen voor mensen zelf.
+const AFFECTS = /\b(je|jij|jouw|huishoudens|inwoners|burgers|consumenten|huurders|ouders|studenten|scholieren|patiënten|reizigers|werknemers|mensen die|vanaf|gaat gelden|betalen|kost)\b/i;
 
 export function fallbackExplanation(article: NewsArticle, action: Action, question = '') {
   const all = sourceSentences(article.body);
@@ -114,6 +116,10 @@ export function fallbackExplanation(article: NewsArticle, action: Action, questi
       const explaining = plain.slice(1).filter((s) => EXPLAINS.test(s));
       if (!explaining.length) return `${compose(plain.slice(0, 1))} Meer uitleg staat niet in dit bericht.`;
       return compose(explaining);
+    }
+    case 'personal': {
+      const affecting = plain.slice(1).filter((s) => AFFECTS.test(s));
+      return affecting.length ? compose(affecting) : 'Wat dit voor jou betekent, staat niet in dit bericht.';
     }
     case 'more': {
       // Overslaan wat de kern al zei: de eerste zinnen.

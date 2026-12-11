@@ -659,6 +659,10 @@ html:has(dialog[open]) {
 .controls .control-next svg {
   color: #fff;
 }
+/* Onder "Vertel meer" en "Volgend bericht", even breed als die twee samen. */
+.controls .control-personal {
+  grid-column: 1 / -1;
+}
 .ask-link {
   border-color: transparent;
   background: transparent;

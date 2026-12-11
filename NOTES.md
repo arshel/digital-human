@@ -88,6 +88,8 @@ Gewijzigd op 8 dec 2026: Nova kijkt neutraal in plaats van te glimlachen. Waarom
 
 Gewijzigd op 9 dec 2026: neutraal was niet genoeg. Bij een bericht over daklozen keek Nova nog blij, met de regie van 8 december actief. Nu zegt het taalmodel in hetzelfde antwoord of een bericht ernstig is (`"toon"`, promptversie `2026-12-09.1`; geen extra aanroep). Is het ernstig, dan gaat `[concerned]` vóór de tekst naar Anam (`SERIOUS_CUE` in `lib/direction.ts`), ook bij Verder en Opnieuw, niet bij de uitleg van een aangetikt woord. Anam haalt de cue uit het transcript en de ondertiteling komt uit onze zinnen. De terugval, vaste antwoorden en het overzicht blijven neutraal. Gecontroleerd: daklozen → ernstig, stemfraude in Gorinchem → gewoon. Blijft Nova lachen, dan ligt het aan de bronfoto (`colbert-frontaal` glimlacht het duidelijkst; `colbert-breed` volgens Anam niet).
 
+Gewijzigd op 11 dec 2026: nieuwe knop "Wat betekent dit voor mij?" (actie `personal`, promptversie `2026-12-11.1`), onder "Vertel meer" en "Volgend bericht" en even breed als die twee samen. Nova noemt gevolgen voor het dagelijks leven als de bron die noemt, zegt het met "als je" in plaats van aannames over de gebruiker, en zegt eerlijk als er voor de meeste mensen niets verandert. Anders dan "Wat betekent dit?", dat het belangrijkste begrip of gevolg uitlegt.
+
 ## Codeconventies
 
 - Lean. Geen abstracties die nog niks abstraheren, geen defensieve wrappers, geen helperlaag voor iets dat één keer voorkomt.
